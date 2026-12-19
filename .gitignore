@@ -1,0 +1,13 @@
+# Sistema / Editor
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+
+# Backups pessoais de histórico exportados do app
+treino-md-historico-*.json
+
+# Arquivos temporários
+*.log
+*.tmp

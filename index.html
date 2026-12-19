@@ -1,0 +1,447 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#090a0c" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Treino MD" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <title>Treino MD — Executor</title>
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+  <link rel="apple-touch-icon" sizes="192x192" href="./icon-192.png" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <main class="app">
+    <div id="updateBanner" class="update-banner hidden" role="status" aria-live="polite">
+      <span>Nova versão disponível</span>
+      <div class="row">
+        <button type="button" class="btn small" id="btnApplyUpdate">Atualizar</button>
+        <button type="button" class="btn secondary small icon-only" id="btnDismissUpdate" aria-label="Fechar aviso">
+          <svg class="icon sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+        </button>
+      </div>
+    </div>
+
+    <!-- TELA 1: INÍCIO / ARQUIVOS SALVOS -->
+    <section id="view-home" class="view" aria-label="Tela inicial">
+      <header>
+        <div class="brand">
+          <div class="brand-mark" aria-hidden="true"><span></span></div>
+          <div>
+            <h1>Treino.MD</h1>
+            <span class="brand-sub">Executor de treinos</span>
+          </div>
+        </div>
+        <div class="header-actions">
+          <label class="btn secondary small file-input-label">
+            <svg class="icon sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12"/><path d="m7 8 5-5 5 5"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
+            <span>Importar</span>
+            <input type="file" id="fileInput" accept=".md,.txt,text/markdown,text/plain" />
+          </label>
+          <button type="button" class="btn secondary small" id="btnPasteToggle">
+            <svg class="icon sm" viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="3" width="8" height="4" rx="1"/><path d="M16 5h2a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h2"/><path d="M9 12h6"/><path d="M9 16h4"/></svg>
+            <span>Colar</span>
+          </button>
+        </div>
+      </header>
+
+      <div id="homeError" class="error-msg hidden" role="alert"></div>
+
+      <section class="week-strip" id="weekStrip" aria-label="Consistência da semana">
+        <div class="week-strip-head">
+          <span class="section-kicker">Semana atual</span>
+          <span class="week-count" id="weekCount">0/7</span>
+        </div>
+        <div class="week-days" id="weekDays"></div>
+      </section>
+
+      <div id="resumeCard" class="card resume hidden">
+        <strong id="resumeTitle">Treino em andamento</strong>
+        <span class="muted" id="resumeMeta"></span>
+        <div class="row grow">
+          <button type="button" class="btn small" id="btnResumeWorkout">Continuar</button>
+          <button type="button" class="btn danger small" id="btnDiscardSession">Descartar</button>
+        </div>
+      </div>
+
+      <div id="pasteArea" class="card hidden">
+        <span class="muted">Nome do treino (para o atalho na tela inicial):</span>
+        <input type="text" id="mdNameInput" class="text-input" placeholder="Ex.: Meu Treino PPL" aria-label="Nome do arquivo de treino" />
+        <span class="muted">Cole o conteúdo Markdown abaixo:</span>
+        <textarea id="mdTextarea" placeholder="### Dia 1: Push ..." aria-label="Conteúdo Markdown do treino"></textarea>
+        <div id="pasteError" class="error-msg hidden" role="alert"></div>
+        <div class="row grow">
+          <button type="button" class="btn small" id="btnSaveMd">Salvar e Abrir</button>
+          <button type="button" class="btn secondary small" id="btnRestoreDefault">Exemplo</button>
+          <button type="button" class="btn secondary small" id="btnCancelPaste">Fechar</button>
+        </div>
+      </div>
+
+      <div id="savedPlansSection" class="saved-plans-section hidden">
+        <div class="section-kicker">Atalhos salvos</div>
+        <div class="plan-list" id="savedPlansList"></div>
+      </div>
+
+      <div id="emptyStateCard" class="card empty-state">
+        <span class="section-kicker" id="addCardKicker">Adicionar treino</span>
+        <h2 class="empty-title" id="emptyCardTitle">Nenhum treino carregado</h2>
+        <p class="muted empty-desc">
+          Importe um arquivo <code>.md</code> ou <code>.txt</code>, ou cole suas tabelas. Os arquivos ficam salvos como atalhos locais neste navegador.
+        </p>
+        <div class="empty-actions">
+          <label class="btn file-input-label">
+            Importar arquivo (.md / .txt)
+            <input type="file" id="emptyFileInput" accept=".md,.txt,text/markdown,text/plain" />
+          </label>
+          <div class="row grow">
+            <button type="button" class="btn secondary small" id="btnEmptyPaste">Colar Markdown</button>
+            <button type="button" class="btn secondary small" id="btnLoadExample">Carregar exemplo</button>
+          </div>
+        </div>
+        <details class="template-box">
+          <summary>Ver formato esperado (.md / .txt)</summary>
+          <div class="details-body">
+            <pre class="template-code" id="templatePreview"></pre>
+            <button type="button" class="btn secondary small" id="btnCopyTemplate">Copiar modelo</button>
+          </div>
+        </details>
+      </div>
+
+      <div class="card">
+        <div class="row between">
+          <span class="muted" id="lastWorkoutInfo">Nenhum treino concluído ainda.</span>
+          <button type="button" class="btn secondary small icon-only hidden" id="btnOpenHistory" aria-label="Abrir histórico de sessões" title="Histórico de sessões">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/></svg>
+          </button>
+        </div>
+        <details>
+          <summary>Opções e backup do histórico</summary>
+          <div class="details-body">
+            <label class="toggle-row">
+              <span>Incluir linhas de aquecimento (Aq.)</span>
+              <input type="checkbox" id="toggleWarmup" />
+            </label>
+            <label class="toggle-row">
+              <span>Som ao finalizar descanso (Web Audio)</span>
+              <input type="checkbox" id="toggleSound" />
+            </label>
+            <button type="button" class="btn secondary small" id="btnTestSound">Testar som</button>
+            <div class="row grow">
+              <button type="button" class="btn secondary small" id="btnExportHistory">Exportar JSON</button>
+              <label class="btn secondary small file-input-label">
+                Importar JSON
+                <input type="file" id="historyFileInput" accept=".json,application/json" />
+              </label>
+            </div>
+            <span class="muted" id="backupStatus" aria-live="polite"></span>
+          </div>
+        </details>
+      </div>
+    </section>
+
+    <!-- TELA 1B: DIAS DO ARQUIVO DE TREINO ABERTO -->
+    <section id="view-plan" class="view hidden" aria-label="Dias do treino">
+      <header>
+        <button type="button" class="btn secondary small" id="btnBackHome" aria-label="Voltar ao início">
+          <svg class="icon sm" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>
+          <span>Início</span>
+        </button>
+        <div class="header-actions">
+          <button type="button" class="btn secondary small" id="btnEditPlan">
+            <svg class="icon sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+            <span>Editar .md</span>
+          </button>
+        </div>
+      </header>
+
+      <div class="plan-hero">
+        <span class="section-kicker">Arquivo aberto</span>
+        <h2 class="plan-title" id="planTitle">Treino</h2>
+        <span class="muted" id="planSubtitle"></span>
+      </div>
+
+      <div id="planResumeCard" class="card resume hidden">
+        <strong id="planResumeTitle">Treino em andamento</strong>
+        <span class="muted" id="planResumeMeta"></span>
+        <div class="row grow">
+          <button type="button" class="btn small" id="btnPlanResumeWorkout">Continuar</button>
+          <button type="button" class="btn danger small" id="btnPlanDiscardSession">Descartar</button>
+        </div>
+      </div>
+
+      <div class="section-kicker">Sessões disponíveis</div>
+      <div class="day-list" id="dayList"></div>
+    </section>
+
+    <!-- TELA 2: EXECUÇÃO -->
+    <section id="view-workout" class="view hidden" aria-label="Execução do treino">
+      <header>
+        <div class="row">
+          <button type="button" class="btn secondary small icon-only" id="btnExitWorkout" aria-label="Sair do treino" title="Sair do treino">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>
+          </button>
+          <button type="button" class="btn secondary small icon-only" id="btnSoundQuick" aria-pressed="true" aria-label="Som ao finalizar descanso" title="Som ao finalizar descanso">
+            <svg class="icon" id="iconSoundOn" viewBox="0 0 24 24" aria-hidden="true"><path d="M11 5 6 9H3v6h3l5 4Z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.5 5.5a9 9 0 0 1 0 13"/></svg>
+            <svg class="icon hidden" id="iconSoundOff" viewBox="0 0 24 24" aria-hidden="true"><path d="M11 5 6 9H3v6h3l5 4Z"/><path d="m22 9-6 6"/><path d="m16 9 6 6"/></svg>
+          </button>
+        </div>
+        <div class="row">
+          <span class="badge timer-pill" id="workoutTimer" aria-label="Tempo decorrido">00:00</span>
+          <button type="button" class="btn secondary small" id="btnFinishEarly">Finalizar</button>
+        </div>
+      </header>
+
+      <div class="progress-bar" aria-hidden="true"><div class="progress-fill" id="progressFill"></div></div>
+      <div class="row between">
+        <span class="muted" id="dayTitleSmall"></span>
+        <button type="button" class="btn-inline" id="btnOpenExerciseList" aria-haspopup="dialog" aria-label="Ver todos os exercícios" title="Ver todos os exercícios">
+          <span id="exerciseCounter">Ex. 1/6</span>
+          <svg class="icon sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6h13"/><path d="M8 12h13"/><path d="M8 18h13"/><path d="M3 6h.01"/><path d="M3 12h.01"/><path d="M3 18h.01"/></svg>
+        </button>
+      </div>
+
+      <div class="card exercise-card" id="exerciseCard">
+        <div class="exercise-card-top">
+          <div class="badge-row" id="exerciseBadges"></div>
+          <button type="button" class="btn-demo hidden" id="btnExerciseDemo" aria-haspopup="dialog" aria-label="Ver demonstração do exercício">
+            <svg class="icon sm" viewBox="0 0 24 24" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+            <span>Demo</span>
+          </button>
+        </div>
+        <h2 class="exercise-title" id="exerciseName"></h2>
+        <div class="muted" id="exerciseNote"></div>
+        <div class="set-pills" id="setPills" aria-hidden="true"></div>
+        <div class="superset-hint hidden" id="supersetHint"></div>
+        <div class="last-perf-row">
+          <button type="button" class="last-perf" id="lastPerformance" disabled></button>
+          <span class="evo-tag hidden" id="liveEvolutionTag"></span>
+        </div>
+        <div class="session-sets hidden" id="sessionSets"></div>
+
+        <div class="meta-strip" aria-label="Parâmetros da série">
+          <div class="meta-cell">
+            <div class="label">Série</div>
+            <div class="val" id="metaSet">1/3</div>
+          </div>
+          <div class="meta-cell">
+            <div class="label">Alvo Reps</div>
+            <div class="val" id="metaReps">8–12</div>
+          </div>
+          <div class="meta-cell">
+            <div class="label">Descanso</div>
+            <div class="val" id="metaRest">90s</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="step-chips" role="group" aria-label="Passo de carga em kg">
+        <span class="muted step-label">Incremento (kg)</span>
+        <div class="step-chips-group">
+          <button type="button" class="chip" data-step="1" aria-pressed="false">1</button>
+          <button type="button" class="chip" data-step="2" aria-pressed="false">2</button>
+          <button type="button" class="chip" data-step="2.5" aria-pressed="false">2.5</button>
+          <button type="button" class="chip" data-step="5" aria-pressed="false">5</button>
+        </div>
+      </div>
+
+      <div class="row grow">
+        <div class="stepper-box">
+          <div class="stepper-label">Carga (kg)</div>
+          <div class="stepper-controls">
+            <button type="button" id="btnKgMinus" aria-label="Diminuir carga">−</button>
+            <input type="text" inputmode="decimal" enterkeyhint="next" id="inputKg" value="0" placeholder="0" aria-label="Carga em kg" />
+            <button type="button" id="btnKgPlus" aria-label="Aumentar carga">+</button>
+          </div>
+        </div>
+        <div class="stepper-box">
+          <div class="stepper-label">Reps feitas</div>
+          <div class="stepper-controls">
+            <button type="button" id="btnRepsMinus" aria-label="Diminuir repetições">−</button>
+            <input type="text" inputmode="numeric" enterkeyhint="done" id="inputReps" value="10" placeholder="10" aria-label="Repetições feitas" />
+            <button type="button" id="btnRepsPlus" aria-label="Aumentar repetições">+</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="sticky-bottom">
+        <button type="button" class="btn success" id="btnCompleteSet">Concluir série</button>
+        <div class="row workout-nav-row">
+          <button type="button" class="btn secondary small" id="btnPrevEx">
+            <svg class="icon sm" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>
+            <span>Anterior</span>
+          </button>
+          <button type="button" class="btn secondary small icon-only" id="btnUndoSet" aria-label="Desfazer última série" title="Desfazer última série" disabled>
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>
+          </button>
+          <button type="button" class="btn secondary small" id="btnSkipEx">
+            <span>Próximo</span>
+            <svg class="icon sm" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- TELA 3: RESULTADOS GERAIS -->
+    <section id="view-summary" class="view hidden" aria-label="Resultados do treino">
+      <header class="summary-hero">
+        <span class="summary-kicker" id="sumKicker">Sessão salva localmente</span>
+        <h2 class="summary-title" id="sumTitle">Treino Concluído</h2>
+        <span class="muted" id="sumSubtitle"></span>
+      </header>
+      <div class="card card-strip">
+        <div class="meta-strip" aria-label="Resumo da sessão">
+          <div class="meta-cell">
+            <div class="label">Duração</div>
+            <div class="val" id="sumDuration">0 min</div>
+          </div>
+          <div class="meta-cell">
+            <div class="label">Séries</div>
+            <div class="val" id="sumSets">0</div>
+          </div>
+          <div class="meta-cell">
+            <div class="label">Volume</div>
+            <div class="val" id="sumVolume">0 kg</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="section-kicker">Exercícios registrados</div>
+      <div class="summary-list" id="summaryExercisesList"></div>
+
+      <div class="sticky-bottom">
+        <div class="row grow">
+          <button type="button" class="btn" id="btnBackToPlan">Voltar ao plano</button>
+          <button type="button" class="btn secondary" id="btnGoHome">Início</button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- OVERLAY DE DESCANSO -->
+  <div class="rest-overlay" id="restOverlay" role="dialog" aria-modal="true" aria-label="Cronômetro de descanso">
+    <span class="badge">Descanso</span>
+    <div class="rest-ring-wrap">
+      <svg class="rest-ring" viewBox="0 0 240 240" aria-hidden="true">
+        <circle class="rest-ring-track" cx="120" cy="120" r="104" />
+        <circle class="rest-ring-progress" id="restRingProgress" cx="120" cy="120" r="104" stroke-dasharray="653.45" stroke-dashoffset="0" />
+      </svg>
+      <div class="timer-display" id="restDisplay" aria-live="off">01:30</div>
+    </div>
+    <div class="rest-next-card">
+      <div class="rest-next-title" id="restNextLabel">Próxima série</div>
+      <div class="rest-next-target hidden" id="restNextTarget"></div>
+    </div>
+    <div class="row rest-actions">
+      <button type="button" class="btn secondary rest-adjust" id="btnSubRest" aria-label="Reduzir 15 segundos">−15s</button>
+      <button type="button" class="btn secondary rest-adjust" id="btnAddRest" aria-label="Adicionar 15 segundos">+15s</button>
+      <button type="button" class="btn rest-skip" id="btnSkipRest">Pular</button>
+    </div>
+    <button type="button" class="btn danger small" id="btnUndoDuringRest">
+      <svg class="icon sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>
+      <span>Desfazer última série</span>
+    </button>
+  </div>
+
+  <!-- SHEET: LISTA DE EXERCÍCIOS DO TREINO -->
+  <div class="sheet-backdrop" id="exerciseListSheet" role="dialog" aria-modal="true" aria-hidden="true" aria-label="Exercícios do treino">
+    <div class="sheet">
+      <div class="sheet-handle" aria-hidden="true"></div>
+      <div class="sheet-header">
+        <div>
+          <span class="section-kicker">Visão geral</span>
+          <h3 class="sheet-title" id="sheetDayTitle">Exercícios do dia</h3>
+        </div>
+        <button type="button" class="btn secondary small icon-only" id="btnCloseExerciseList" aria-label="Fechar" title="Fechar">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+        </button>
+      </div>
+      <div class="sheet-list" id="sheetExerciseList"></div>
+    </div>
+  </div>
+
+  <!-- SHEET: HISTÓRICO LOCAL -->
+  <div class="sheet-backdrop" id="historySheet" role="dialog" aria-modal="true" aria-hidden="true" aria-label="Histórico de treinos">
+    <div class="sheet">
+      <div class="sheet-handle" aria-hidden="true"></div>
+      <div class="sheet-header">
+        <div>
+          <span class="section-kicker">Perfil local</span>
+          <h3 class="sheet-title">Histórico de sessões</h3>
+        </div>
+        <button type="button" class="btn secondary small icon-only" id="btnCloseHistory" aria-label="Fechar" title="Fechar">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+        </button>
+      </div>
+      <div class="sheet-list" id="historyList"></div>
+    </div>
+  </div>
+
+  <!-- SHEET: CORRIGIR SÉRIE REGISTRADA -->
+  <div class="sheet-backdrop" id="editSetSheet" role="dialog" aria-modal="true" aria-hidden="true" aria-label="Corrigir série registrada">
+    <div class="sheet">
+      <div class="sheet-handle" aria-hidden="true"></div>
+      <div class="sheet-header">
+        <div>
+          <span class="section-kicker" id="editSetKicker">Corrigir série</span>
+          <h3 class="sheet-title" id="editSetTitle">Série 1</h3>
+        </div>
+        <button type="button" class="btn secondary small icon-only" id="btnCloseEditSet" aria-label="Fechar" title="Fechar">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+        </button>
+      </div>
+      <div class="row grow">
+        <div class="stepper-box">
+          <div class="stepper-label">Carga (kg)</div>
+          <div class="stepper-controls">
+            <button type="button" id="btnEditKgMinus" aria-label="Diminuir carga">−</button>
+            <input type="text" inputmode="decimal" enterkeyhint="next" id="editSetKg" value="0" placeholder="0" aria-label="Carga em kg" />
+            <button type="button" id="btnEditKgPlus" aria-label="Aumentar carga">+</button>
+          </div>
+        </div>
+        <div class="stepper-box">
+          <div class="stepper-label">Reps feitas</div>
+          <div class="stepper-controls">
+            <button type="button" id="btnEditRepsMinus" aria-label="Diminuir repetições">−</button>
+            <input type="text" inputmode="numeric" enterkeyhint="done" id="editSetReps" value="10" placeholder="10" aria-label="Repetições feitas" />
+            <button type="button" id="btnEditRepsPlus" aria-label="Aumentar repetições">+</button>
+          </div>
+        </div>
+      </div>
+      <button type="button" class="btn" id="btnSaveEditSet">Salvar alteração</button>
+    </div>
+  </div>
+
+  <!-- SHEET: DEMONSTRAÇÃO DO EXERCÍCIO -->
+  <div class="sheet-backdrop" id="exerciseDemoSheet" role="dialog" aria-modal="true" aria-hidden="true" aria-label="Demonstração do exercício">
+    <div class="sheet">
+      <div class="sheet-handle" aria-hidden="true"></div>
+      <div class="sheet-header">
+        <div>
+          <span class="section-kicker" id="demoMuscles">Execução</span>
+          <h3 class="sheet-title" id="demoTitle">Exercício</h3>
+        </div>
+        <button type="button" class="btn secondary small icon-only" id="btnCloseExerciseDemo" aria-label="Fechar" title="Fechar">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+        </button>
+      </div>
+      <div class="demo-stage">
+        <span class="badge demo-phase-badge" id="demoPhaseBadge">Alongamento</span>
+        <div class="demo-viewport" id="demoViewport">
+          <img class="demo-sprite" id="demoSpriteImg" alt="" decoding="async" />
+        </div>
+      </div>
+      <div class="muted demo-note hidden" id="demoNote"></div>
+      <div class="row grow">
+        <button type="button" class="btn secondary small" id="btnDemoTogglePlay">Pausar</button>
+        <button type="button" class="btn secondary small" id="btnDemoToggleView">Ver lado a lado</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
