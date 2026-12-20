@@ -1,4 +1,4 @@
-const CACHE_NAME = 'treino-md-v17';
+const CACHE_NAME = 'treino-md-v18';
 
 const ASSETS = [
   './',
@@ -43,7 +43,13 @@ const ASSETS = [
   './assets/exercises/mesa-flexora.jpg',
   './assets/exercises/cadeira-extensora.jpg',
   './assets/exercises/cadeira-abdutora.jpg',
-  './assets/exercises/elevacao-pelvica.jpg'
+  './assets/exercises/elevacao-pelvica.jpg',
+  './assets/exercises/cadeira-adutora.jpg',
+  './assets/exercises/gluteo-maquina.jpg',
+  './assets/exercises/panturrilha.jpg',
+  './assets/exercises/abdominal-crunch.jpg',
+  './assets/exercises/abdominal-infra.jpg',
+  './assets/exercises/abdominal-bicicleta.jpg'
 ];
 
 self.addEventListener('install', (event) => {

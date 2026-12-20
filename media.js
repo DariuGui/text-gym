@@ -142,6 +142,13 @@ export const EXERCISE_MEDIA_CATALOG = [
     match: ['agachamento', 'hack', 'smith']
   },
   {
+    id: 'panturrilha',
+    title: 'Panturrilha em pé / Leg Press',
+    muscles: 'Panturrilha (gastrocnêmio · sóleo)',
+    src: './assets/exercises/panturrilha.jpg',
+    match: ['panturrilha', 'gemeos']
+  },
+  {
     id: 'leg-press',
     title: 'Leg Press 45°',
     muscles: 'Quadríceps · Glúteos',
@@ -178,11 +185,46 @@ export const EXERCISE_MEDIA_CATALOG = [
     match: ['cadeira abdutora', 'abdutora', ['abducao', 'maquina']]
   },
   {
+    id: 'cadeira-adutora',
+    title: 'Cadeira adutora',
+    muscles: 'Adutores (parte interna da coxa)',
+    src: './assets/exercises/cadeira-adutora.jpg',
+    match: ['cadeira adutora', 'adutora']
+  },
+  {
+    id: 'gluteo-maquina',
+    title: 'Glúteo na máquina / Polia',
+    muscles: 'Glúteo máximo',
+    src: './assets/exercises/gluteo-maquina.jpg',
+    match: [['gluteo', 'maquina'], ['gluteo', 'polia'], 'coice', 'tornozeleira']
+  },
+  {
     id: 'elevacao-pelvica',
     title: 'Elevação pélvica (Hip Thrust)',
     muscles: 'Glúteos',
     src: './assets/exercises/elevacao-pelvica.jpg',
     match: ['elevacao pelvica', 'hip thrust']
+  },
+  {
+    id: 'abdominal-infra',
+    title: 'Abdominal infra (paralela/banco)',
+    muscles: 'Abdômen inferior · Reto abdominal',
+    src: './assets/exercises/abdominal-infra.jpg',
+    match: ['abdominal infra', ['abdomen', 'infra']]
+  },
+  {
+    id: 'abdominal-bicicleta',
+    title: 'Abdômen bicicleta',
+    muscles: 'Abdômen · Oblíquos',
+    src: './assets/exercises/abdominal-bicicleta.jpg',
+    match: [['abdomen', 'bicicleta'], ['abdominal', 'bicicleta']]
+  },
+  {
+    id: 'abdominal-crunch',
+    title: 'Abdominal crunch / supra',
+    muscles: 'Reto abdominal',
+    src: './assets/exercises/abdominal-crunch.jpg',
+    match: ['crunch', 'abdominal supra', 'abdominal na maquina']
   }
 ];
 
