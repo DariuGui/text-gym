@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Treino MD</string>
+    <string name="channel_rest_ongoing_name">Cronômetro de descanso</string>
+    <string name="channel_rest_ongoing_desc">Contagem regressiva em andamento entre séries.</string>
+    <string name="channel_rest_alert_sound_name">Fim do descanso (com som)</string>
+    <string name="channel_rest_alert_sound_desc">Alerta sonoro e vibração quando o descanso termina.</string>
+    <string name="channel_rest_alert_silent_name">Fim do descanso (silencioso)</string>
+    <string name="channel_rest_alert_silent_desc">Alerta silencioso com vibração quando o descanso termina.</string>
+    <string name="rest_ongoing_title">Descanso em andamento</string>
+    <string name="rest_done_title">Descanso finalizado</string>
+    <string name="rest_action_skip">Pular</string>
+    <string name="notif_rationale_title">Avisos de descanso</string>
+    <string name="notif_rationale_message">Permitir notificações para acompanhar o cronômetro de descanso e ser avisado mesmo com a tela bloqueada?</string>
+    <string name="notif_rationale_allow">Permitir</string>
+    <string name="notif_rationale_later">Agora não</string>
+    <string name="import_chooser_title">Selecionar arquivo</string>
+    <string name="external_link_blocked">Link externo bloqueado no modo offline.</string>
+</resources>

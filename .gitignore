@@ -11,3 +11,12 @@ treino-md-historico-*.json
 # Arquivos temporários
 *.log
 *.tmp
+
+# Android build artifacts e segredos de assinatura
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+*.keystore
+*.jks
+keystore.properties

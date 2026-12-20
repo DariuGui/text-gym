@@ -1255,9 +1255,12 @@ function syncRestOverlay() {
   const msLeft = restEndAt - Date.now();
   const left = Math.ceil(msLeft / 1000);
   if (left <= 0) {
+    const endedAt = restEndAt;
     closeRest(true);
-    if (navigator.vibrate) navigator.vibrate([250, 120, 250, 120, 400]);
-    playRestDoneBeep();
+    if (!window.__treinoShouldSuppressRestAlert?.(endedAt)) {
+      if (navigator.vibrate) navigator.vibrate([250, 120, 250, 120, 400]);
+      playRestDoneBeep();
+    }
     return;
   }
   const overlay = document.getElementById('restOverlay');
@@ -2187,19 +2190,91 @@ function handleBackAction({ fromKey = false } = {}) {
     closeRest(true);
     return true;
   }
-  if (!document.getElementById('view-plan').classList.contains('hidden')) {
-    renderHome();
+  if (!document.getElementById('view-workout').classList.contains('hidden')) {
+    document.getElementById('btnExitWorkout').click();
     return true;
   }
   if (!document.getElementById('view-summary').classList.contains('hidden')) {
-    if (currentPlan) renderPlan();
-    else renderHome();
+    if (lastSummaryState?.isHistorical) {
+      renderHome();
+      openHistorySheet();
+    } else if (currentPlan) {
+      renderPlan();
+    } else {
+      renderHome();
+    }
+    return true;
+  }
+  const homeVisible = !document.getElementById('view-home').classList.contains('hidden');
+  const pasteArea = document.getElementById('pasteArea');
+  if (homeVisible && pasteArea && !pasteArea.classList.contains('hidden')) {
+    pasteArea.classList.add('hidden');
+    return true;
+  }
+  const openDetails = document.querySelector('.view:not(.hidden) details[open]');
+  if (openDetails) {
+    openDetails.open = false;
+    return true;
+  }
+  if (!document.getElementById('view-plan').classList.contains('hidden')) {
+    renderHome();
     return true;
   }
   return false;
 }
 
 window.treinoHandleBack = handleBackAction;
+
+window.__treinoApp = {
+  handleBack() {
+    return Boolean(handleBackAction({ fromKey: false }));
+  },
+  skipRest() {
+    if (restEndAt) {
+      closeRest(true);
+      return true;
+    }
+    return false;
+  },
+  syncAfterResume() {
+    const inWorkout = !document.getElementById('view-workout').classList.contains('hidden');
+    if (inWorkout) {
+      requestWakeLock();
+      updateWorkoutTimerDisplay();
+      if (restEndAt) syncRestOverlay();
+    }
+  },
+  importMarkdown(filename, content) {
+    const text = String(content || '');
+    const cleanName = String(filename || '').trim().replace(/\.(md|markdown|txt)$/i, '').trim();
+    const inWorkout = !document.getElementById('view-workout').classList.contains('hidden');
+    const testDays = parseMarkdown(text, { includeWarmup: prefs.includeWarmup });
+    if (!testDays.length) {
+      const errorMsg = 'O conteúdo importado não contém nenhuma tabela de treino válida.';
+      if (!inWorkout) {
+        renderHome();
+        openPasteArea(cleanName || 'Treino importado', text);
+        setInlineError('pasteError', errorMsg);
+      }
+      return { ok: false, error: errorMsg };
+    }
+    const planName = cleanName || testDays[0].title.split(':')[0].trim() || 'Treino importado';
+    const saved = savePlan(planName, text);
+    if (!inWorkout) {
+      setInlineError('homeError', '');
+      setInlineError('pasteError', '');
+      document.getElementById('pasteArea').classList.add('hidden');
+      openPlan(saved);
+    }
+    return { ok: true, planName: saved.name, inWorkout };
+  },
+  isRestActive() {
+    return Boolean(restEndAt && restEndAt > Date.now());
+  },
+  getSoundEnabled() {
+    return Boolean(prefs.soundEnabled);
+  }
+};
 
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return;
