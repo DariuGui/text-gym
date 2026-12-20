@@ -13,6 +13,7 @@
   <link rel="icon" type="image/svg+xml" href="./icon.svg" />
   <link rel="apple-touch-icon" sizes="192x192" href="./icon-192.png" />
   <link rel="stylesheet" href="./styles.css" />
+  <link rel="stylesheet" href="./tempo.css" />
 </head>
 <body>
   <main class="app">
@@ -114,13 +115,23 @@
       <div class="card">
         <div class="row between">
           <span class="muted" id="lastWorkoutInfo">Nenhum treino concluído ainda.</span>
-          <button type="button" class="btn secondary small icon-only hidden" id="btnOpenHistory" aria-label="Abrir histórico de sessões" title="Histórico de sessões">
-            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/></svg>
-          </button>
+          <div class="row">
+            <button type="button" class="btn secondary small" id="btnOpenProgress" aria-label="Abrir progresso e recordes" title="Progresso e recordes">
+              <svg class="icon sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3v18h18"/><path d="m7 14 4-4 3 3 5-6"/></svg>
+              <span>Progresso</span>
+            </button>
+            <button type="button" class="btn secondary small icon-only hidden" id="btnOpenHistory" aria-label="Abrir histórico de sessões" title="Histórico de sessões">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/></svg>
+            </button>
+          </div>
         </div>
         <details>
           <summary>Opções e backup do histórico</summary>
           <div class="details-body">
+            <label class="toggle-row">
+              <span>Coach de progressão (sugere carga e reps)</span>
+              <input type="checkbox" id="toggleCoach" />
+            </label>
             <label class="toggle-row">
               <span>Incluir linhas de aquecimento (Aq.)</span>
               <input type="checkbox" id="toggleWarmup" />
@@ -195,6 +206,8 @@
         </div>
       </header>
 
+      <div id="tempoBanner" class="tempo-banner hidden" role="status" aria-live="off"></div>
+
       <div class="progress-bar" aria-hidden="true"><div class="progress-fill" id="progressFill"></div></div>
       <div class="row between">
         <span class="muted" id="dayTitleSmall"></span>
@@ -207,10 +220,16 @@
       <div class="card exercise-card" id="exerciseCard">
         <div class="exercise-card-top">
           <div class="badge-row" id="exerciseBadges"></div>
-          <button type="button" class="btn-demo hidden" id="btnExerciseDemo" aria-haspopup="dialog" aria-label="Ver demonstração do exercício">
-            <svg class="icon sm" viewBox="0 0 24 24" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"/></svg>
-            <span>Demo</span>
-          </button>
+          <div class="exercise-card-actions">
+            <button type="button" class="btn-progress-inline" id="btnExerciseProgress" aria-label="Ver progresso deste exercício">
+              <svg class="icon sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3v18h18"/><path d="m7 14 4-4 3 3 5-6"/></svg>
+              <span>Progresso</span>
+            </button>
+            <button type="button" class="btn-demo hidden" id="btnExerciseDemo" aria-haspopup="dialog" aria-label="Ver demonstração do exercício">
+              <svg class="icon sm" viewBox="0 0 24 24" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+              <span>Demo</span>
+            </button>
+          </div>
         </div>
         <h2 class="exercise-title" id="exerciseName"></h2>
         <div class="muted" id="exerciseNote"></div>
@@ -220,6 +239,7 @@
           <button type="button" class="last-perf" id="lastPerformance" disabled></button>
           <span class="evo-tag hidden" id="liveEvolutionTag"></span>
         </div>
+        <button type="button" class="coach-card hidden" id="coachCard"></button>
         <div class="session-sets hidden" id="sessionSets"></div>
 
         <div class="meta-strip" aria-label="Parâmetros da série">
@@ -312,11 +332,88 @@
       <div class="section-kicker">Exercícios registrados</div>
       <div class="summary-list" id="summaryExercisesList"></div>
 
+      <div id="summaryCoachSection" class="summary-coach-section hidden">
+        <div class="section-kicker">Coach · próximo treino</div>
+        <div class="summary-coach-list" id="summaryCoachList"></div>
+      </div>
+
       <div class="sticky-bottom">
         <div class="row grow">
           <button type="button" class="btn" id="btnBackToPlan">Voltar ao plano</button>
           <button type="button" class="btn secondary" id="btnGoHome">Início</button>
         </div>
+      </div>
+    </section>
+
+    <!-- TELA 4: PROGRESSO & PRs -->
+    <section id="view-progress" class="view hidden" aria-label="Progresso e recordes">
+      <header>
+        <button type="button" class="btn secondary small" id="btnProgressBack" aria-label="Voltar">
+          <svg class="icon sm" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>
+          <span>Voltar</span>
+        </button>
+        <div class="prog-header-titles">
+          <span class="section-kicker" id="progressHeaderKicker">Analytics offline</span>
+          <h2 class="prog-header-title" id="progressHeaderTitle">Progresso &amp; PRs</h2>
+        </div>
+      </header>
+
+      <div id="progressOverview" class="prog-subview">
+        <div class="prog-kpi-grid">
+          <div class="prog-kpi-card">
+            <span class="prog-kpi-label">Sessões</span>
+            <strong class="prog-kpi-val" id="progKpiSessions">0</strong>
+          </div>
+          <div class="prog-kpi-card">
+            <span class="prog-kpi-label">Sequência</span>
+            <strong class="prog-kpi-val" id="progKpiStreak">0 sem</strong>
+          </div>
+          <div class="prog-kpi-card">
+            <span class="prog-kpi-label">Volume</span>
+            <strong class="prog-kpi-val" id="progKpiVolume">0 kg</strong>
+          </div>
+        </div>
+
+        <div class="card prog-chart-card">
+          <div class="row between">
+            <span class="section-kicker">Volume semanal (8 sem)</span>
+          </div>
+          <div class="prog-chart-wrap" id="weeklyVolumeChart"></div>
+          <div class="prog-chart-detail" id="weeklyChartDetail"></div>
+        </div>
+
+        <div class="prog-filters">
+          <input type="search" id="progressSearchInput" class="text-input" placeholder="Buscar exercício..." aria-label="Buscar exercício" />
+          <div class="prog-sort-row" role="group" aria-label="Ordenar exercícios">
+            <button type="button" class="chip prog-sort-chip active" data-sort="count" aria-pressed="true">Mais feitos</button>
+            <button type="button" class="chip prog-sort-chip" data-sort="kg" aria-pressed="false">Maior carga</button>
+            <button type="button" class="chip prog-sort-chip" data-sort="evo" aria-pressed="false">Evolução</button>
+          </div>
+        </div>
+
+        <div class="prog-ex-list" id="progressExerciseList"></div>
+      </div>
+
+      <div id="progressDetail" class="prog-subview hidden">
+        <div id="progressDetailCoach" class="hidden"></div>
+
+        <div class="prog-pr-grid" id="progressPrGrid"></div>
+
+        <div class="card prog-chart-card">
+          <div class="row between prog-metric-head">
+            <span class="section-kicker">Evolução</span>
+            <div class="step-chips-group" role="group" aria-label="Métrica do gráfico">
+              <button type="button" class="chip prog-metric-chip active" data-metric="kg" aria-pressed="true">Carga</button>
+              <button type="button" class="chip prog-metric-chip" data-metric="1rm" aria-pressed="false">1RM</button>
+              <button type="button" class="chip prog-metric-chip" data-metric="volume" aria-pressed="false">Volume</button>
+            </div>
+          </div>
+          <div class="prog-chart-wrap" id="exerciseLineChart"></div>
+          <div class="prog-chart-detail" id="exerciseChartDetail"></div>
+        </div>
+
+        <div class="section-kicker">Histórico do exercício</div>
+        <div class="prog-timeline" id="progressTimeline"></div>
       </div>
     </section>
   </main>
@@ -439,6 +536,57 @@
         <button type="button" class="btn secondary small" id="btnDemoTogglePlay">Pausar</button>
         <button type="button" class="btn secondary small" id="btnDemoToggleView">Ver lado a lado</button>
       </div>
+    </div>
+  </div>
+
+  <!-- SHEET: TREINO NO TEMPO -->
+  <div class="sheet-backdrop" id="tempoSheet" role="dialog" aria-modal="true" aria-hidden="true" aria-label="Treino no tempo">
+    <div class="sheet tempo-sheet">
+      <div class="sheet-handle" aria-hidden="true"></div>
+      <div class="sheet-header">
+        <div>
+          <span class="section-kicker">Treino no tempo</span>
+          <h3 class="sheet-title" id="tempoDayTitle">Adaptar sessão</h3>
+        </div>
+        <button type="button" class="btn secondary small icon-only" id="btnCloseTempo" aria-label="Fechar" title="Fechar">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+        </button>
+      </div>
+
+      <div class="tempo-sheet-body">
+        <div class="tempo-budget-card">
+          <div class="tempo-budget-controls">
+            <button type="button" id="btnTempoMinus" aria-label="Diminuir 1 minuto">−</button>
+            <div class="tempo-budget-input-wrap">
+              <input type="number" inputmode="numeric" min="1" max="240" id="tempoBudgetInput" class="tempo-budget-input" aria-label="Minutos disponíveis" />
+              <span class="tempo-budget-unit">min</span>
+            </div>
+            <button type="button" id="btnTempoPlus" aria-label="Aumentar 1 minuto">+</button>
+          </div>
+          <div class="tempo-quick-chips" id="tempoQuickChips"></div>
+        </div>
+
+        <div class="tempo-summary-card" id="tempoSummaryCard"></div>
+
+        <details class="tempo-advanced">
+          <summary>Ajustar estimativa de tempo</summary>
+          <div class="details-body">
+            <label class="tempo-param-row">
+              <span>Segundos por série</span>
+              <input type="number" inputmode="numeric" min="10" max="180" id="tempoSecPerSet" class="tempo-param-input" />
+            </label>
+            <label class="tempo-param-row">
+              <span>Troca entre blocos (seg)</span>
+              <input type="number" inputmode="numeric" min="0" max="180" id="tempoTransitionSec" class="tempo-param-input" />
+            </label>
+          </div>
+        </details>
+
+        <div class="tempo-blocks-list" id="tempoBlocksList"></div>
+      </div>
+
+      <div class="tempo-notice">Só para hoje · seu Markdown fica intacto</div>
+      <button type="button" class="btn" id="btnTempoStart">Começar</button>
     </div>
   </div>
 

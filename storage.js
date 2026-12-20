@@ -6,7 +6,14 @@ export const STORAGE_HISTORY_KEY = 'treino_md_history';
 export const STORAGE_SESSION_KEY = 'treino_md_active_session';
 export const STORAGE_PREFS_KEY = 'treino_md_prefs';
 
-const DEFAULT_PREFS = { includeWarmup: false, soundEnabled: true, kgStep: 2.5 };
+const DEFAULT_PREFS = {
+  includeWarmup: false,
+  soundEnabled: true,
+  kgStep: 2.5,
+  coachEnabled: true,
+  tempoSecPerSet: 40,
+  tempoTransitionSec: 30
+};
 
 export function loadPrefs() {
   try {

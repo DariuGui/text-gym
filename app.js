@@ -1,5 +1,8 @@
+import { getCoachSuggestion, getNextWorkoutCoachPlan } from './coach.js';
 import { matchExerciseMedia } from './media.js';
 import { DEFAULT_MD, TEMPLATE_MD, normalizeKey, parseMarkdown } from './parser.js';
+import { initProgressView } from './progress-ui.js';
+import { computeSessionPRs, isNewExercisePR } from './progress.js';
 import {
   getGroupRestSeconds,
   getLocalDateString,
@@ -28,6 +31,7 @@ import {
   savePrefs,
   validateHistoryImport
 } from './storage.js';
+import { estimate, formatTimePlanBanner, initTempoSheet } from './tempo.js';
 
 // Estado da aplicação
 const prefs = loadPrefs();
@@ -47,6 +51,8 @@ let restTotalSeconds = 0;
 let restNextLabel = 'Próxima série';
 let restNextTarget = '';
 let currentLastPerf = null;
+let currentCoachSuggestion = null;
+let lastSummaryState = null;
 let pendingRestPulseExIdx = null;
 let pendingRestPulseSetIdx = null;
 let editSetTarget = null;
@@ -194,7 +200,7 @@ function releaseWakeLock() {
 // --- UI Helpers ---
 
 function showView(id) {
-  ['view-home', 'view-plan', 'view-workout', 'view-summary'].forEach(v => {
+  ['view-home', 'view-plan', 'view-workout', 'view-summary', 'view-progress'].forEach(v => {
     document.getElementById(v).classList.toggle('hidden', v !== id);
   });
 }
@@ -221,10 +227,28 @@ function getCurrentSetNumber(idx) {
   return (completedSetsMap[idx]?.length || 0) + 1;
 }
 
+function updateTempoBanner() {
+  const banner = document.getElementById('tempoBanner');
+  if (!banner) return;
+  const info = currentDay?.timePlan && workoutStartTime
+    ? formatTimePlanBanner(currentDay.timePlan, workoutStartTime)
+    : null;
+  if (!info) {
+    banner.textContent = '';
+    banner.classList.add('hidden');
+    banner.classList.remove('overtime');
+    return;
+  }
+  banner.textContent = info.text;
+  banner.classList.toggle('overtime', info.overtime);
+  banner.classList.remove('hidden');
+}
+
 function updateWorkoutTimerDisplay() {
   if (!workoutStartTime) return;
   const elapsed = Math.floor((Date.now() - workoutStartTime) / 1000);
   document.getElementById('workoutTimer').textContent = formatTime(elapsed);
+  updateTempoBanner();
 }
 
 function startWorkoutTimerLoop() {
@@ -337,6 +361,7 @@ function renderHome() {
   setInlineError('homeError', '');
 
   document.getElementById('toggleWarmup').checked = Boolean(prefs.includeWarmup);
+  document.getElementById('toggleCoach').checked = Boolean(prefs.coachEnabled);
   updateSoundButtons();
   syncResumeCard('resumeCard', 'resumeTitle', 'resumeMeta');
   document.getElementById('templatePreview').textContent = TEMPLATE_MD;
@@ -503,6 +528,32 @@ function renderPlan() {
     btn.addEventListener('click', () => startWorkout(day));
     card.appendChild(btn);
 
+    const dayEst = estimate(day, {
+      secPerSet: Number(prefs.tempoSecPerSet) || 40,
+      transitionSec: Number(prefs.tempoTransitionSec ?? 30)
+    });
+    const tempoBtn = document.createElement('button');
+    tempoBtn.type = 'button';
+    tempoBtn.className = 'day-tempo-btn';
+    tempoBtn.setAttribute('aria-label', `Adaptar ${mainTitle} no tempo disponível`);
+
+    const tempoLeft = document.createElement('span');
+    tempoLeft.className = 'day-tempo-left';
+    tempoLeft.appendChild(createSvgIcon(['M12 6v6l4 2', 'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20Z'], 'icon sm'));
+    tempoLeft.appendChild(document.createTextNode('Treino no tempo'));
+
+    const tempoRight = document.createElement('span');
+    tempoRight.className = 'day-tempo-right';
+    tempoRight.textContent = `≈ ${dayEst.totalMinutes} min ›`;
+
+    tempoBtn.appendChild(tempoLeft);
+    tempoBtn.appendChild(tempoRight);
+    tempoBtn.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      tempoController.open(day);
+    });
+    card.appendChild(tempoBtn);
+
     const preview = document.createElement('details');
     preview.className = 'day-preview';
 
@@ -641,16 +692,126 @@ function resolveDefaultInputs(idx) {
   }
 }
 
+function flashInputs(els) {
+  els.forEach((el) => {
+    el.classList.remove('input-flash');
+    void el.offsetWidth;
+    el.classList.add('input-flash');
+  });
+}
+
+function applyCoachSuggestion(suggestion) {
+  if (!suggestion || !suggestion.actionable) return;
+  const inputKg = document.getElementById('inputKg');
+  const inputReps = document.getElementById('inputReps');
+  if (suggestion.suggestedKg !== null && suggestion.suggestedKg !== undefined) {
+    inputKg.value = String(roundKg(suggestion.suggestedKg));
+  }
+  if (suggestion.suggestedReps !== null && suggestion.suggestedReps !== undefined) {
+    inputReps.value = String(Math.max(1, Math.round(suggestion.suggestedReps)));
+  }
+  syncLiveEvolution();
+  flashInputs([inputKg, inputReps]);
+}
+
+function renderCoachCard() {
+  const card = document.getElementById('coachCard');
+  if (!card) return;
+  if (!prefs.coachEnabled || !currentDay) {
+    currentCoachSuggestion = null;
+    card.classList.add('hidden');
+    return;
+  }
+
+  const ex = currentDay.exercises[exIndex];
+  const doneSets = completedSetsMap[exIndex] || [];
+  const suggestion = getCoachSuggestion({
+    exercise: ex,
+    history: getHistory(),
+    todaySets: doneSets,
+    kgStep: prefs.kgStep
+  });
+  currentCoachSuggestion = suggestion;
+
+  if (!suggestion) {
+    card.replaceChildren();
+    card.classList.add('hidden');
+    return;
+  }
+
+  const toneIcons = { up: '↑', keep: '→', down: '↓', reps: '+', first: '•' };
+  card.className = `coach-card tone-${suggestion.tone}`;
+  card.disabled = !suggestion.actionable;
+  card.setAttribute(
+    'aria-label',
+    suggestion.actionable
+      ? `Coach: ${suggestion.badge}, alvo ${suggestion.targetLabel}. Toque para aplicar.`
+      : `Coach: ${suggestion.badge}, alvo ${suggestion.targetLabel}.`
+  );
+  card.replaceChildren();
+
+  const top = document.createElement('div');
+  top.className = 'coach-top';
+
+  const badgeWrap = document.createElement('span');
+  badgeWrap.className = 'coach-badge-wrap';
+  const iconEl = document.createElement('span');
+  iconEl.className = 'coach-icon';
+  iconEl.textContent = toneIcons[suggestion.tone] || '→';
+  const badgeEl = document.createElement('span');
+  badgeEl.className = 'coach-badge';
+  badgeEl.textContent = suggestion.badge;
+  badgeWrap.appendChild(iconEl);
+  badgeWrap.appendChild(badgeEl);
+
+  const right = document.createElement('span');
+  right.className = 'coach-right';
+  const targetEl = document.createElement('span');
+  targetEl.className = 'coach-target';
+  targetEl.textContent = suggestion.targetLabel;
+  right.appendChild(targetEl);
+  if (suggestion.actionable) {
+    const useEl = document.createElement('span');
+    useEl.className = 'coach-use-tag';
+    useEl.textContent = 'Usar';
+    right.appendChild(useEl);
+  }
+
+  top.appendChild(badgeWrap);
+  top.appendChild(right);
+
+  const reasonEl = document.createElement('div');
+  reasonEl.className = 'coach-reason';
+  reasonEl.textContent = suggestion.reason;
+
+  card.appendChild(top);
+  card.appendChild(reasonEl);
+  card.classList.remove('hidden');
+}
+
 function syncLiveEvolution() {
   const tag = document.getElementById('liveEvolutionTag');
   if (!tag) return;
+  const ex = currentDay?.exercises?.[exIndex];
+  const kg = roundKg(parseDecimal(document.getElementById('inputKg').value));
+  const reps = Math.max(0, parseInt(String(document.getElementById('inputReps').value).replace(',', '.'), 10) || 0);
+
+  if (ex && !ex.isWarmup && reps > 0) {
+    const pr = isNewExercisePR(getHistory(), ex.key || ex.name, kg, reps);
+    if (pr) {
+      tag.textContent = pr.label;
+      tag.classList.add('pr-badge');
+      tag.classList.remove('hidden');
+      return;
+    }
+  }
+
+  tag.classList.remove('pr-badge');
   if (!currentLastPerf) {
     tag.textContent = '';
     tag.classList.add('hidden');
     return;
   }
-  const kg = roundKg(parseDecimal(document.getElementById('inputKg').value));
-  const reps = Math.max(0, parseInt(String(document.getElementById('inputReps').value).replace(',', '.'), 10) || 0);
   const evo = computeExerciseEvolution(
     [{ kg, reps }],
     [{ kg: currentLastPerf.kg, reps: currentLastPerf.reps }]
@@ -813,7 +974,9 @@ function renderExercise({ animateSwitch = false, pulseSetIdx = -1 } = {}) {
   document.getElementById('btnSkipEx').disabled = exIndex >= currentDay.exercises.length - 1;
 
   resolveDefaultInputs(exIndex);
+  renderCoachCard();
   syncLiveEvolution();
+  updateTempoBanner();
 }
 
 function openExerciseListSheet() {
@@ -1105,11 +1268,25 @@ function completeSet() {
 
   const label = `Próxima: ${nextEx.order} ${nextEx.name} (S${nextSetNum}/${nextEx.sets})`;
   if (step.restSeconds > 0) {
-    const nextKg = roundKg(parseDecimal(document.getElementById('inputKg').value));
-    const nextReps = Math.max(1, parseInt(String(document.getElementById('inputReps').value).replace(',', '.'), 10) || parseTargetReps(nextEx.reps));
-    const targetText = nextKg > 0
-      ? `Sugerido: ${formatPtNumber(nextKg)} kg × ${nextReps} reps`
-      : `Alvo: ${nextEx.reps} reps`;
+    const coachNext = prefs.coachEnabled
+      ? getCoachSuggestion({
+        exercise: nextEx,
+        history: getHistory(),
+        todaySets: completedSetsMap[exIndex] || [],
+        kgStep: prefs.kgStep
+      })
+      : null;
+
+    let targetText;
+    if (coachNext && coachNext.actionable) {
+      targetText = `Coach: ${coachNext.targetLabel} (${coachNext.badge})`;
+    } else {
+      const nextKg = roundKg(parseDecimal(document.getElementById('inputKg').value));
+      const nextReps = Math.max(1, parseInt(String(document.getElementById('inputReps').value).replace(',', '.'), 10) || parseTargetReps(nextEx.reps));
+      targetText = nextKg > 0
+        ? `Sugerido: ${formatPtNumber(nextKg)} kg × ${nextReps} reps`
+        : `Alvo: ${nextEx.reps} reps`;
+    }
     if (!switched) {
       pendingRestPulseExIdx = exIndex;
       pendingRestPulseSetIdx = completedSetIdx;
@@ -1153,8 +1330,12 @@ function computeSessionStats(entry) {
 }
 
 function renderSummary(entry, isHistorical = false, historyIndex = null) {
+  lastSummaryState = { entry, isHistorical, historyIndex };
   const { totalSets, totalVolume } = computeSessionStats(entry);
   const shortTitle = String(entry.dayTitle || 'Treino').split('(')[0].trim();
+  const hist = getHistory();
+  const resolvedIdx = historyIndex !== null ? historyIndex : hist.length - 1;
+  const sessionPRs = computeSessionPRs(hist, resolvedIdx);
 
   document.getElementById('sumKicker').textContent = isHistorical
     ? 'Histórico local'
@@ -1173,11 +1354,33 @@ function renderSummary(entry, isHistorical = false, historyIndex = null) {
   (entry.entries || []).forEach((item) => {
     const sets = item.sets || [];
     const exVol = sets.reduce((acc, s) => acc + (Number(s.kg) || 0) * (Number(s.reps) || 0), 0);
+    const exKey = item.exerciseKey || normalizeKey(item.exercise);
+    const pr = sessionPRs[exKey] || null;
     const prev = getPreviousExerciseSets(item.exercise, historyIndex);
     const evo = prev ? computeExerciseEvolution(sets, prev.sets) : null;
 
     const card = document.createElement('div');
-    card.className = 'summary-ex-card';
+    card.className = 'summary-ex-card clickable';
+    card.setAttribute('role', 'button');
+    card.setAttribute('tabindex', '0');
+    card.setAttribute('aria-label', `Ver progresso de ${item.exercise}`);
+
+    const openDetail = () => {
+      progressController.openExerciseDetail({
+        exerciseKey: exKey,
+        exerciseName: item.exercise,
+        origin: 'summary',
+        activeWorkoutContext: null,
+        fromOverview: false
+      });
+    };
+    card.addEventListener('click', openDetail);
+    card.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        openDetail();
+      }
+    });
 
     const head = document.createElement('div');
     head.className = 'summary-ex-head';
@@ -1189,7 +1392,12 @@ function renderSummary(entry, isHistorical = false, historyIndex = null) {
     const rightEl = document.createElement('div');
     rightEl.className = 'summary-ex-right';
 
-    if (evo) {
+    if (pr) {
+      const prEl = document.createElement('span');
+      prEl.className = 'evo-tag pr-badge';
+      prEl.textContent = pr.badgeLabel;
+      rightEl.appendChild(prEl);
+    } else if (evo) {
       const evoEl = document.createElement('span');
       evoEl.className = 'evo-tag';
       evoEl.textContent = evo.label;
@@ -1201,6 +1409,12 @@ function renderSummary(entry, isHistorical = false, historyIndex = null) {
     volEl.className = 'summary-ex-vol';
     volEl.textContent = `${Math.round(exVol).toLocaleString('pt-BR')} kg`;
     rightEl.appendChild(volEl);
+
+    const chevEl = document.createElement('span');
+    chevEl.className = 'summary-ex-chevron';
+    chevEl.setAttribute('aria-hidden', 'true');
+    chevEl.textContent = '›';
+    rightEl.appendChild(chevEl);
 
     head.appendChild(nameEl);
     head.appendChild(rightEl);
@@ -1218,6 +1432,50 @@ function renderSummary(entry, isHistorical = false, historyIndex = null) {
     card.appendChild(chips);
     listEl.appendChild(card);
   });
+
+  // Seção "Coach · próximo treino" para a sessão mais recente
+  const coachSec = document.getElementById('summaryCoachSection');
+  const coachList = document.getElementById('summaryCoachList');
+  if (coachSec && coachList) {
+    coachList.replaceChildren();
+    const isLatest = !isHistorical || resolvedIdx === hist.length - 1;
+    const planItems = (prefs.coachEnabled && isLatest)
+      ? getNextWorkoutCoachPlan(entry, hist, {
+        plans: loadSavedPlans(),
+        kgStep: prefs.kgStep,
+        includeWarmup: Boolean(prefs.includeWarmup)
+      })
+      : [];
+
+    if (planItems.length) {
+      planItems.forEach(({ exercise, suggestion }) => {
+        const item = document.createElement('div');
+        item.className = 'summary-coach-item';
+
+        const info = document.createElement('div');
+        info.className = 'summary-coach-info';
+        const n = document.createElement('span');
+        n.className = 'summary-coach-name';
+        n.textContent = exercise;
+        const b = document.createElement('span');
+        b.className = 'summary-coach-badge';
+        b.textContent = suggestion.badge;
+        info.appendChild(n);
+        info.appendChild(b);
+
+        const t = document.createElement('span');
+        t.className = 'summary-coach-target';
+        t.textContent = suggestion.targetLabel;
+
+        item.appendChild(info);
+        item.appendChild(t);
+        coachList.appendChild(item);
+      });
+      coachSec.classList.remove('hidden');
+    } else {
+      coachSec.classList.add('hidden');
+    }
+  }
 
   document.getElementById('btnBackToPlan').classList.toggle('hidden', !currentPlan);
   showView('view-summary');
@@ -1306,7 +1564,12 @@ function finishWorkout() {
   currentDay.exercises.forEach((ex, idx) => {
     const sets = completedSetsMap[idx] || [];
     if (!sets.length) return;
-    entries.push({ exercise: ex.name, exerciseKey: ex.key || normalizeKey(ex.name), sets });
+    const item = { exercise: ex.name, exerciseKey: ex.key || normalizeKey(ex.name), sets };
+    if (!ex.isWarmup) {
+      item.targetReps = ex.reps;
+      item.plannedSets = ex.originalSets || ex.sets;
+    }
+    entries.push(item);
     sets.forEach(s => {
       totalSets++;
       totalVolume += s.kg * s.reps;
@@ -1374,6 +1637,9 @@ function importHistoryJson(file) {
     } catch (err) {
       status.textContent = `Erro ao importar JSON: ${err.message}`;
     }
+  };
+  reader.onerror = () => {
+    status.textContent = 'Não foi possível ler o arquivo JSON selecionado.';
   };
   reader.readAsText(file);
 }
@@ -1487,10 +1753,29 @@ document.getElementById('lastPerformance').addEventListener('click', () => {
   inputKgEl.value = String(currentLastPerf.kg);
   inputRepsEl.value = String(currentLastPerf.reps);
   syncLiveEvolution();
-  [inputKgEl, inputRepsEl].forEach((el) => {
-    el.classList.remove('input-flash');
-    void el.offsetWidth;
-    el.classList.add('input-flash');
+  flashInputs([inputKgEl, inputRepsEl]);
+});
+
+document.getElementById('coachCard').addEventListener('click', () => {
+  applyCoachSuggestion(currentCoachSuggestion);
+});
+
+document.getElementById('btnOpenProgress').addEventListener('click', () => {
+  progressController.openOverview({ origin: 'home' });
+});
+
+document.getElementById('btnExerciseProgress').addEventListener('click', () => {
+  if (!currentDay) return;
+  const ex = currentDay.exercises[exIndex];
+  progressController.openExerciseDetail({
+    exerciseKey: ex.key || normalizeKey(ex.name),
+    exerciseName: ex.name,
+    origin: 'workout',
+    activeWorkoutContext: {
+      exercise: ex,
+      todaySets: completedSetsMap[exIndex] || []
+    },
+    fromOverview: false
   });
 });
 
@@ -1560,6 +1845,7 @@ document.querySelectorAll('.chip[data-step]').forEach(btn => {
     prefs.kgStep = parseFloat(btn.dataset.step);
     savePrefs(prefs);
     updateStepChips();
+    renderCoachCard();
   });
 });
 
@@ -1685,6 +1971,14 @@ document.getElementById('toggleWarmup').addEventListener('change', (e) => {
   renderHome();
 });
 
+document.getElementById('toggleCoach').addEventListener('change', (e) => {
+  prefs.coachEnabled = e.target.checked;
+  savePrefs(prefs);
+  if (currentDay && !document.getElementById('view-workout').classList.contains('hidden')) {
+    renderCoachCard();
+  }
+});
+
 document.getElementById('btnExportHistory').addEventListener('click', exportHistoryJson);
 document.getElementById('historyFileInput').addEventListener('change', (e) => {
   const file = e.target.files[0];
@@ -1734,20 +2028,88 @@ document.getElementById('historySheet').addEventListener('click', (e) => {
   if (e.target.id === 'historySheet') closeHistorySheet();
 });
 
-document.addEventListener('keydown', (e) => {
-  if (e.key !== 'Escape') return;
+const tempoController = initTempoSheet({
+  getPrefs: () => prefs,
+  onPrefsChange: (patch) => {
+    Object.assign(prefs, patch);
+    savePrefs(prefs);
+  },
+  hasActiveSession: () => Boolean(loadActiveSession()),
+  onStartWorkout: (adaptedDay) => startWorkout(adaptedDay)
+});
+
+const progressController = initProgressView({
+  getHistory,
+  getPlans: loadSavedPlans,
+  getPrefs: () => prefs,
+  onReturnToOrigin: (origin) => {
+    if (origin === 'workout' && currentDay) {
+      showView('view-workout');
+      renderCoachCard();
+      syncLiveEvolution();
+      updateTempoBanner();
+      return;
+    }
+    if (origin === 'summary' && lastSummaryState) {
+      renderSummary(lastSummaryState.entry, lastSummaryState.isHistorical, lastSummaryState.historyIndex);
+      return;
+    }
+    renderHome();
+  },
+  onApplyCoachToWorkout: (suggestion) => {
+    showView('view-workout');
+    applyCoachSuggestion(suggestion);
+    renderCoachCard();
+  }
+});
+
+function handleBackAction({ fromKey = false } = {}) {
   if (document.getElementById('exerciseDemoSheet').classList.contains('open')) {
     closeExerciseDemoSheet();
+    return true;
   }
   if (document.getElementById('editSetSheet').classList.contains('open')) {
     closeEditSetSheet();
+    return true;
+  }
+  if (tempoController.isOpen()) {
+    tempoController.close();
+    return true;
   }
   if (document.getElementById('exerciseListSheet').classList.contains('open')) {
     closeExerciseListSheet();
+    return true;
   }
   if (document.getElementById('historySheet').classList.contains('open')) {
     closeHistorySheet();
+    return true;
   }
+  if (progressController.isVisible()) {
+    return progressController.handleBack();
+  }
+  if (fromKey) return false;
+
+  if (document.getElementById('restOverlay').classList.contains('active')) {
+    closeRest(true);
+    return true;
+  }
+  if (!document.getElementById('view-plan').classList.contains('hidden')) {
+    renderHome();
+    return true;
+  }
+  if (!document.getElementById('view-summary').classList.contains('hidden')) {
+    if (currentPlan) renderPlan();
+    else renderHome();
+    return true;
+  }
+  return false;
+}
+
+window.treinoHandleBack = handleBackAction;
+
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape') return;
+  handleBackAction({ fromKey: true });
 });
 
 function openPasteArea(defaultName = '', defaultMd = '') {
@@ -1809,6 +2171,9 @@ function handleMarkdownFileChange(e) {
       setInlineError('homeError', '');
       document.getElementById('pasteArea').classList.add('hidden');
       openPlan(saved);
+    };
+    reader.onerror = () => {
+      setInlineError('homeError', `Não foi possível ler o arquivo "${file.name}".`);
     };
     reader.readAsText(file);
   }

@@ -1,14 +1,19 @@
-const CACHE_NAME = 'treino-md-v13';
+const CACHE_NAME = 'treino-md-v16';
 
 const ASSETS = [
   './',
   './index.html',
   './styles.css',
+  './tempo.css',
   './app.js',
+  './coach.js',
   './media.js',
   './parser.js',
+  './progress.js',
+  './progress-ui.js',
   './scheduler.js',
   './storage.js',
+  './tempo.js',
   './manifest.json',
   './icon.svg',
   './icon-192.png',
@@ -28,7 +33,17 @@ const ASSETS = [
   './assets/exercises/rotacao-externa.jpg',
   './assets/exercises/rotacao-externa-abducao.jpg',
   './assets/exercises/triceps-polia.jpg',
-  './assets/exercises/rosca-direta.jpg'
+  './assets/exercises/rosca-direta.jpg',
+  './assets/exercises/triceps-frances.jpg',
+  './assets/exercises/rosca-martelo.jpg',
+  './assets/exercises/agachamento.jpg',
+  './assets/exercises/agachamento-goblet.jpg',
+  './assets/exercises/leg-press.jpg',
+  './assets/exercises/stiff.jpg',
+  './assets/exercises/mesa-flexora.jpg',
+  './assets/exercises/cadeira-extensora.jpg',
+  './assets/exercises/cadeira-abdutora.jpg',
+  './assets/exercises/elevacao-pelvica.jpg'
 ];
 
 self.addEventListener('install', (event) => {

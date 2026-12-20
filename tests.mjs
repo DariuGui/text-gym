@@ -24,6 +24,28 @@ import {
   parseTargetReps
 } from './scheduler.js';
 
+import {
+  groupDay,
+  estimate,
+  fitDay,
+  formatTimePlanBanner
+} from './tempo.js';
+
+import {
+  parseRepRange,
+  getCoachSuggestion,
+  getNextWorkoutCoachPlan
+} from './coach.js';
+
+import {
+  calculateEpley1RM,
+  buildExerciseProgressCatalog,
+  buildWeeklyVolumeSeries,
+  computeStreakStats,
+  computeSessionPRs,
+  isNewExercisePR
+} from './progress.js';
+
 test('parseRestSeconds cobre formatos vazios, simples, intervalos e compostos', () => {
   const cases = [
     ['—', 0],
@@ -236,4 +258,324 @@ test('getWorkoutProgress, getLocalDateString e utilitários numéricos', () => {
   assert.equal(roundKg(12.500000001), 12.5);
   assert.equal(parseTargetReps('8–12'), 8);
   assert.equal(parseTargetReps('falha'), 10);
+});
+
+// --- tempo.js ---
+
+test('groupDay agrupa simples, superset igual, superset desigual e aquecimento', () => {
+  const days = parseMarkdown(DEFAULT_MD, { includeWarmup: true });
+  const day3 = days[2]; // Legs: Aq., 1, 2, 3, 4, 5, 6A (3 sér), 6B (4 sér)
+  const blocks = groupDay(day3);
+
+  assert.equal(blocks.length, 7);
+  assert.equal(blocks[0].isWarmup, true);
+  assert.equal(blocks[0].maxRounds, 2);
+  assert.equal(blocks[1].isSuperset, false);
+  assert.equal(blocks[1].maxRounds, 4);
+
+  const ss6 = blocks[6];
+  assert.equal(ss6.isSuperset, true);
+  assert.equal(ss6.supersetGroup, '6');
+  assert.equal(ss6.maxRounds, 4);
+  assert.equal(ss6.originalSets, 7);
+  assert.equal(ss6.orderLabel, '6A + 6B');
+});
+
+test('estimate calcula duração de simples, superset igual e desigual sem descanso final', () => {
+  // Simples: 2 séries * 40s + 1 descanso * 90s + 0 trocas = 170s
+  const simpleEst = estimate(
+    [{ order: '1', supersetGroup: null, sets: 2, restSeconds: 90 }],
+    { secPerSet: 40, transitionSec: 30 }
+  );
+  assert.equal(simpleEst.totalSets, 2);
+  assert.equal(simpleEst.setSeconds, 80);
+  assert.equal(simpleEst.restSeconds, 90);
+  assert.equal(simpleEst.transitionSeconds, 0);
+  assert.equal(simpleEst.totalSeconds, 170);
+
+  // Dois blocos simples (2 sér + 1 sér):
+  // S1(ex0): 40s + rest 60s -> S2(ex0): 40s + rest 60s + troca 30s -> S1(ex1): 40s (fim)
+  const twoBlocks = estimate(
+    [
+      { order: '1', supersetGroup: null, sets: 2, restSeconds: 60 },
+      { order: '2', supersetGroup: null, sets: 1, restSeconds: 45 }
+    ],
+    { secPerSet: 40, transitionSec: 30 }
+  );
+  assert.equal(twoBlocks.totalSets, 3);
+  assert.equal(twoBlocks.transitions, 1);
+  assert.equal(twoBlocks.transitionSeconds, 30);
+  assert.equal(twoBlocks.restSeconds, 120);
+  assert.equal(twoBlocks.totalSeconds, 270);
+
+  // Superset desigual: 6A (2 sér, 0s), 6B (3 sér, 60s)
+  // 6A1(40)+0 -> 6B1(40)+60 -> 6A2(40)+0 -> 6B2(40)+60 -> 6B3(40) fim
+  const uneven = estimate(
+    [
+      { order: '6A', supersetGroup: '6', sets: 2, restSeconds: 0 },
+      { order: '6B', supersetGroup: '6', sets: 3, restSeconds: 60 }
+    ],
+    { secPerSet: 40, transitionSec: 30 }
+  );
+  assert.equal(uneven.totalSets, 5);
+  assert.equal(uneven.transitions, 0);
+  assert.equal(uneven.restSeconds, 120);
+  assert.equal(uneven.totalSeconds, 320);
+});
+
+test('fitDay respeita orçamento apertado, full, skip e preserva aquecimento', () => {
+  const days = parseMarkdown(DEFAULT_MD, { includeWarmup: true });
+  const push = days[0]; // Aq. + 1..4 + 5A/5B
+  const fullEst = estimate(push, { secPerSet: 40, transitionSec: 30 });
+
+  // Orçamento impossível mesmo com cobertura mínima -> fits: false
+  const tooTight = fitDay(push, 3, { secPerSet: 40, transitionSec: 30 });
+  assert.equal(tooTight.fits, false);
+  assert.ok(tooTight.minNeededMinutes > 3);
+  // Aquecimento deve ser mantido inteiro
+  assert.equal(tooTight.blocks[0].isWarmup, true);
+  assert.equal(tooTight.blocks[0].adaptedSets, tooTight.blocks[0].originalSets);
+
+  // Orçamento intermediário com modo full em ex-1 e skip em ss-5
+  const blocks = groupDay(push);
+  const b1 = blocks.find(b => b.orderLabel === '1');
+  const b5 = blocks.find(b => b.isSuperset);
+  const adapted = fitDay(push, Math.max(15, fullEst.totalMinutes - 8), {
+    modes: { [b1.id]: 'full', [b5.id]: 'skip' },
+    secPerSet: 40,
+    transitionSec: 30
+  });
+  assert.equal(adapted.fits, true);
+  assert.ok(adapted.adapted.totalSeconds <= adapted.budgetSeconds);
+  assert.equal(adapted.blocks.find(b => b.id === b1.id).adaptedSets, b1.originalSets);
+  assert.equal(adapted.blocks.find(b => b.id === b5.id).adaptedSets, 0);
+  assert.equal(adapted.blocks[0].adaptedSets, adapted.blocks[0].originalSets);
+  assert.ok(adapted.adaptedDay.timePlan.budgetMinutes > 0);
+
+  // Banner de tempo
+  const start = new Date(2026, 0, 10, 10, 0, 0).getTime();
+  const okBanner = formatTimePlanBanner({ budgetMinutes: 30 }, start, start + 10 * 60 * 1000);
+  assert.equal(okBanner.overtime, false);
+  assert.equal(okBanner.text, 'Até 10:30 · restam 20:00');
+  const overBanner = formatTimePlanBanner({ budgetMinutes: 30 }, start, start + 32 * 60 * 1000);
+  assert.equal(overBanner.overtime, true);
+  assert.equal(overBanner.text, 'Meta 10:30 atingida · +02:00');
+});
+
+// --- coach.js ---
+
+test('parseRepRange interpreta faixas, número fixo, /lado e ignora tempo/AMRAP', () => {
+  assert.deepEqual(parseRepRange('8–12'), { min: 8, max: 12, isSingle: false });
+  assert.deepEqual(parseRepRange('10-12/lado'), { min: 10, max: 12, isSingle: false });
+  assert.deepEqual(parseRepRange('8 a 10'), { min: 8, max: 10, isSingle: false });
+  assert.deepEqual(parseRepRange('10'), { min: 10, max: 10, isSingle: true });
+  assert.equal(parseRepRange('30s'), null);
+  assert.equal(parseRepRange('1 min'), null);
+  assert.equal(parseRepRange('1:30'), null);
+  assert.equal(parseRepRange('máx'), null);
+  assert.equal(parseRepRange('AMRAP'), null);
+  assert.equal(parseRepRange('—'), null);
+});
+
+test('getCoachSuggestion cobre 1ª vez, dupla progressão, séries incompletas e peso corporal', () => {
+  const ex = { name: 'Supino reto', key: 'supino reto', reps: '8–12', sets: 3, isWarmup: false };
+
+  // Sem histórico
+  const first = getCoachSuggestion({ exercise: ex, history: [], kgStep: 2.5 });
+  assert.equal(first.tone, 'first');
+  assert.equal(first.actionable, false);
+
+  // Topo em todas as séries planejadas -> subir carga
+  const readyUp = getCoachSuggestion({
+    exercise: ex,
+    kgStep: 2.5,
+    history: [{
+      date: '2026-01-01',
+      entries: [{ exercise: 'Supino reto', sets: [{ kg: 60, reps: 12 }, { kg: 60, reps: 12 }, { kg: 60, reps: 12 }] }]
+    }]
+  });
+  assert.equal(readyUp.tone, 'up');
+  assert.equal(readyUp.suggestedKg, 62.5);
+  assert.equal(readyUp.suggestedReps, 8);
+
+  // Topo atingido, porém menos séries que o planejado na carga máxima -> manter carga
+  const incompleteSets = getCoachSuggestion({
+    exercise: ex,
+    kgStep: 2.5,
+    history: [{
+      date: '2026-01-01',
+      entries: [{ exercise: 'Supino reto', sets: [{ kg: 50, reps: 12 }, { kg: 60, reps: 12 }, { kg: 60, reps: 12 }] }]
+    }]
+  });
+  assert.equal(incompleteSets.tone, 'keep');
+  assert.equal(incompleteSets.suggestedKg, 60);
+  assert.equal(incompleteSets.suggestedReps, 12);
+
+  // Abaixo do topo -> manter carga e buscar +1 rep
+  const buildReps = getCoachSuggestion({
+    exercise: ex,
+    kgStep: 2.5,
+    history: [{
+      date: '2026-01-01',
+      entries: [{ exercise: 'Supino reto', sets: [{ kg: 60, reps: 10 }, { kg: 60, reps: 9 }, { kg: 60, reps: 9 }] }]
+    }]
+  });
+  assert.equal(buildReps.tone, 'keep');
+  assert.equal(buildReps.suggestedKg, 60);
+  assert.equal(buildReps.suggestedReps, 10);
+
+  // Peso corporal -> progride em reps
+  const bw = getCoachSuggestion({
+    exercise: { name: 'Barra fixa', key: 'barra fixa', reps: '8–12', sets: 3, isWarmup: false },
+    kgStep: 2.5,
+    history: [{
+      date: '2026-01-01',
+      entries: [{ exercise: 'Barra fixa', sets: [{ kg: 0, reps: 10 }, { kg: 0, reps: 9 }] }]
+    }]
+  });
+  assert.equal(bw.tone, 'reps');
+  assert.equal(bw.suggestedKg, 0);
+  assert.equal(bw.suggestedReps, 11);
+});
+
+test('getCoachSuggestion ajusta intra-sessão (max+2 e min-1) e detecta platô/deload em 3 sessões', () => {
+  const ex = { name: 'Agachamento', key: 'agachamento', reps: '8–12', sets: 3, isWarmup: false };
+
+  // Intra-sessão: > max + 2 -> sobe já
+  const intraUp = getCoachSuggestion({
+    exercise: ex,
+    history: [],
+    todaySets: [{ kg: 80, reps: 15 }],
+    kgStep: 2.5
+  });
+  assert.equal(intraUp.tone, 'up');
+  assert.equal(intraUp.suggestedKg, 82.5);
+  assert.equal(intraUp.suggestedReps, 8);
+
+  // Intra-sessão: < min - 1 -> recua já
+  const intraDown = getCoachSuggestion({
+    exercise: ex,
+    history: [],
+    todaySets: [{ kg: 80, reps: 6 }],
+    kgStep: 2.5
+  });
+  assert.equal(intraDown.tone, 'down');
+  assert.equal(intraDown.suggestedKg, 77.5);
+  assert.equal(intraDown.suggestedReps, 8);
+
+  // Platô 3 sessões abaixo do piso -> deload
+  const deloadHistory = [
+    { date: '2026-01-01', entries: [{ exercise: 'Agachamento', sets: [{ kg: 100, reps: 7 }, { kg: 100, reps: 7 }, { kg: 100, reps: 6 }] }] },
+    { date: '2026-01-08', entries: [{ exercise: 'Agachamento', sets: [{ kg: 100, reps: 7 }, { kg: 100, reps: 6 }, { kg: 100, reps: 6 }] }] },
+    { date: '2026-01-15', entries: [{ exercise: 'Agachamento', sets: [{ kg: 100, reps: 6 }, { kg: 100, reps: 6 }, { kg: 100, reps: 6 }] }] }
+  ];
+  const deload = getCoachSuggestion({ exercise: ex, history: deloadHistory, kgStep: 5 });
+  assert.equal(deload.tone, 'down');
+  assert.equal(deload.suggestedKg, 95);
+
+  // Platô 3 sessões dentro da faixa -> consolidar (manter carga)
+  const plateauHistory = [
+    { date: '2026-01-01', entries: [{ exercise: 'Agachamento', sets: [{ kg: 90, reps: 10 }, { kg: 90, reps: 9 }, { kg: 90, reps: 9 }] }] },
+    { date: '2026-01-08', entries: [{ exercise: 'Agachamento', sets: [{ kg: 90, reps: 9 }, { kg: 90, reps: 9 }, { kg: 90, reps: 9 }] }] },
+    { date: '2026-01-15', entries: [{ exercise: 'Agachamento', sets: [{ kg: 90, reps: 9 }, { kg: 90, reps: 9 }, { kg: 90, reps: 9 }] }] }
+  ];
+  const consolidate = getCoachSuggestion({ exercise: ex, history: plateauHistory, kgStep: 2.5 });
+  assert.equal(consolidate.tone, 'keep');
+  assert.equal(consolidate.suggestedKg, 90);
+  assert.equal(consolidate.suggestedReps, 10);
+
+  // Fallback para plano salvo em sessão legada sem targetReps
+  const nextPlan = getNextWorkoutCoachPlan(
+    { entries: [{ exercise: 'Supino reto na máquina ou barra', sets: [{ kg: 60, reps: 12 }, { kg: 60, reps: 12 }, { kg: 60, reps: 12 }] }] },
+    [{ date: '2026-01-15', entries: [{ exercise: 'Supino reto na máquina ou barra', sets: [{ kg: 60, reps: 12 }, { kg: 60, reps: 12 }, { kg: 60, reps: 12 }] }] }],
+    { plans: [{ id: 'p1', name: 'PPL', md: DEFAULT_MD }], kgStep: 2.5 }
+  );
+  assert.equal(nextPlan.length, 1);
+  assert.equal(nextPlan[0].suggestion.tone, 'up');
+});
+
+// --- progress.js ---
+
+test('calculateEpley1RM, buildExerciseProgressCatalog e PRs apenas a partir da 2ª sessão', () => {
+  assert.equal(calculateEpley1RM(0, 10), 0);
+  assert.equal(calculateEpley1RM(100, 1), 100);
+  assert.equal(calculateEpley1RM(100, 10), 133.33);
+
+  const history = [
+    {
+      date: '2026-01-05',
+      dayTitle: 'Dia 1: Push',
+      entries: [
+        { exercise: 'Supino reto', exerciseKey: 'supino reto', sets: [{ kg: 60, reps: 10 }, { kg: 60, reps: 10 }] },
+        { exercise: 'Abdominal supra', exerciseKey: 'abdominal supra', sets: [{ kg: 0, reps: 15 }] }
+      ]
+    },
+    {
+      date: '2026-01-12',
+      dayTitle: 'Dia 1: Push',
+      entries: [
+        { exercise: 'Supino reto', exerciseKey: 'supino reto', sets: [{ kg: 65, reps: 8 }, { kg: 65, reps: 8 }] },
+        { exercise: 'Abdominal supra', exerciseKey: 'abdominal supra', sets: [{ kg: 0, reps: 18 }] }
+      ]
+    }
+  ];
+
+  const catalog = buildExerciseProgressCatalog(history);
+  const supino = catalog.byKey['supino reto'];
+  assert.equal(supino.sessionCount, 2);
+  assert.equal(supino.points[0].hasPR, false);
+  assert.equal(supino.points[1].isPRKg, true);
+  assert.equal(supino.prKg, 65);
+  assert.equal(supino.deltaKg, 5);
+  assert.equal(supino.deltaPct, 8.33);
+
+  const ab = catalog.byKey['abdominal supra'];
+  assert.equal(ab.isBodyweight, true);
+  assert.equal(ab.deltaReps, 3);
+  assert.equal(ab.points[1].isPRReps, true);
+
+  // Sessão 0 nunca gera PR
+  assert.deepEqual(computeSessionPRs(history, 0), {});
+  // Sessão 1 gera PR de carga para supino e de reps para abdominal
+  const prs1 = computeSessionPRs(history, 1);
+  assert.equal(prs1['supino reto'].badgeLabel, '★ PR');
+  assert.equal(prs1['abdominal supra'].badgeLabel, '★ PR Reps');
+
+  // PR ao vivo
+  assert.deepEqual(isNewExercisePR(history, 'Supino reto', 70, 6), { type: 'kg', label: '★ PR' });
+  assert.deepEqual(isNewExercisePR(history, 'Supino reto', 65, 10), { type: '1rm', label: '★ PR 1RM' });
+  assert.deepEqual(isNewExercisePR(history, 'Abdominal supra', 0, 20), { type: 'reps', label: '★ PR Reps' });
+  assert.equal(isNewExercisePR(history, 'Exercício inédito', 100, 10), null);
+});
+
+test('buildWeeklyVolumeSeries e computeStreakStats toleram semana atual sem treino', () => {
+  // Referência: quarta-feira 2026-01-21
+  const ref = new Date(2026, 0, 21, 12, 0, 0);
+  const history = [
+    {
+      date: '2026-01-06', // semana de 05/01
+      entries: [{ exercise: 'Supino', sets: [{ kg: 50, reps: 10 }] }]
+    },
+    {
+      date: '2026-01-13', // semana de 12/01 (semana anterior à atual)
+      entries: [{ exercise: 'Supino', sets: [{ kg: 60, reps: 10 }] }]
+    }
+  ];
+
+  const series = buildWeeklyVolumeSeries(history, 8, ref);
+  assert.equal(series.length, 8);
+  assert.equal(series[7].isCurrent, true);
+  assert.equal(series[7].volume, 0);
+  assert.equal(series[6].volume, 600);
+  assert.equal(series[5].volume, 500);
+
+  const stats = computeStreakStats(history, ref);
+  assert.equal(stats.totalSessions, 2);
+  assert.equal(stats.totalVolume, 1100);
+  assert.equal(stats.currentStreakWeeks, 2);
+  assert.equal(stats.bestStreakWeeks, 2);
+
+  // Referência duas semanas depois (2026-01-28) -> sequência zera
+  const later = new Date(2026, 0, 28, 12, 0, 0);
+  assert.equal(computeStreakStats(history, later).currentStreakWeeks, 0);
 });
