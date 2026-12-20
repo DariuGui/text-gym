@@ -11,6 +11,7 @@ const DEFAULT_PREFS = {
   soundEnabled: true,
   kgStep: 2.5,
   coachEnabled: true,
+  largeText: false,
   tempoSecPerSet: 40,
   tempoTransitionSec: 30
 };

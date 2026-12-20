@@ -1,4 +1,4 @@
-const CACHE_NAME = 'treino-md-v18';
+const CACHE_NAME = 'treino-md-v19';
 
 const ASSETS = [
   './',

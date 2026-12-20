@@ -35,6 +35,13 @@ import { estimate, formatTimePlanBanner, initTempoSheet } from './tempo.js';
 
 // Estado da aplicação
 const prefs = loadPrefs();
+function applyFontScale() {
+  const large = Boolean(prefs.largeText);
+  document.documentElement.classList.toggle('font-lg', large);
+  const el = document.getElementById('toggleLargeText');
+  if (el) el.checked = large;
+}
+applyFontScale();
 let currentPlan = null;
 let workoutDays = [];
 let currentDay = null;
@@ -371,6 +378,7 @@ function renderHome() {
 
   document.getElementById('toggleWarmup').checked = Boolean(prefs.includeWarmup);
   document.getElementById('toggleCoach').checked = Boolean(prefs.coachEnabled);
+  applyFontScale();
   updateSoundButtons();
   syncResumeCard('resumeCard', 'resumeTitle', 'resumeMeta');
   document.getElementById('templatePreview').textContent = TEMPLATE_MD;
@@ -2057,6 +2065,12 @@ document.getElementById('toggleCoach').addEventListener('change', (e) => {
     renderCoachCard();
     syncLiveEvolution();
   }
+});
+
+document.getElementById('toggleLargeText').addEventListener('change', (e) => {
+  prefs.largeText = e.target.checked;
+  savePrefs(prefs);
+  applyFontScale();
 });
 
 document.getElementById('btnExportHistory').addEventListener('click', exportHistoryJson);
