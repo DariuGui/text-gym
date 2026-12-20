@@ -2,7 +2,7 @@ import { getCoachSuggestion, getNextWorkoutCoachPlan } from './coach.js';
 import { matchExerciseMedia } from './media.js';
 import { DEFAULT_MD, TEMPLATE_MD, normalizeKey, parseMarkdown } from './parser.js';
 import { initProgressView } from './progress-ui.js';
-import { computeSessionPRs, isNewExercisePR } from './progress.js';
+import { computeSessionPRs, formatShortDate, isNewExercisePR } from './progress.js';
 import {
   getGroupRestSeconds,
   getLocalDateString,
@@ -44,6 +44,7 @@ let undoStack = []; // [{ exIdx, prevExIdx }]
 let workoutStartTime = null;
 let workoutTimerInterval = null;
 const REST_RING_CIRCUMFERENCE = 2 * Math.PI * 104;
+const KG_STEPS = [1, 2, 2.5, 5];
 
 let restInterval = null;
 let restEndAt = null;
@@ -228,27 +229,33 @@ function getCurrentSetNumber(idx) {
 }
 
 function updateTempoBanner() {
-  const banner = document.getElementById('tempoBanner');
-  if (!banner) return;
-  const info = currentDay?.timePlan && workoutStartTime
-    ? formatTimePlanBanner(currentDay.timePlan, workoutStartTime)
-    : null;
-  if (!info) {
-    banner.textContent = '';
-    banner.classList.add('hidden');
-    banner.classList.remove('overtime');
-    return;
-  }
-  banner.textContent = info.text;
-  banner.classList.toggle('overtime', info.overtime);
-  banner.classList.remove('hidden');
+  updateWorkoutTimerDisplay();
 }
 
 function updateWorkoutTimerDisplay() {
-  if (!workoutStartTime) return;
+  const timerEl = document.getElementById('workoutTimer');
+  if (!timerEl || !workoutStartTime) return;
   const elapsed = Math.floor((Date.now() - workoutStartTime) / 1000);
-  document.getElementById('workoutTimer').textContent = formatTime(elapsed);
-  updateTempoBanner();
+  const elapsedStr = formatTime(elapsed);
+  const info = currentDay?.timePlan
+    ? formatTimePlanBanner(currentDay.timePlan, workoutStartTime)
+    : null;
+
+  if (!info) {
+    timerEl.textContent = elapsedStr;
+    timerEl.classList.remove('has-tempo', 'overtime');
+    timerEl.setAttribute('aria-label', `Tempo decorrido ${elapsedStr}`);
+    timerEl.removeAttribute('title');
+    return;
+  }
+
+  const deltaPrefix = info.overtime ? '+' : '−';
+  const deltaStr = `${deltaPrefix}${formatTime(Math.abs(info.remainingSec))}`;
+  timerEl.textContent = `${elapsedStr} · ${deltaStr}`;
+  timerEl.classList.add('has-tempo');
+  timerEl.classList.toggle('overtime', info.overtime);
+  timerEl.setAttribute('aria-label', `Tempo decorrido ${elapsedStr}. ${info.text}`);
+  timerEl.title = info.text;
 }
 
 function startWorkoutTimerLoop() {
@@ -334,11 +341,13 @@ function renderWeeklyConsistency(hist) {
 }
 
 function updateStepChips() {
-  document.querySelectorAll('.chip[data-step]').forEach(btn => {
-    const isActive = parseFloat(btn.dataset.step) === prefs.kgStep;
-    btn.classList.toggle('active', isActive);
-    btn.setAttribute('aria-pressed', String(isActive));
-  });
+  const btn = document.getElementById('btnStepCycle');
+  if (!btn) return;
+  const step = Number(prefs.kgStep) || 2.5;
+  const ptStep = formatPtNumber(step);
+  btn.textContent = `±${step}`;
+  btn.setAttribute('aria-label', `Incremento de carga: ${ptStep} kg — tocar para alternar`);
+  btn.title = `Incremento de carga: ±${ptStep} kg`;
 }
 
 // --- Tela 1: Home (Início e Atalhos) ---
@@ -714,79 +723,162 @@ function applyCoachSuggestion(suggestion) {
   flashInputs([inputKg, inputReps]);
 }
 
+function formatTargetRepsLabel(repsStr) {
+  const raw = String(repsStr || '').trim();
+  if (!raw) return '—';
+  if (/\b(?:reps?|seg(?:undos?)?|min(?:utos?)?|m[aá]x(?:imo)?|amrap|falha|livre)\b|\d+\s*:\s*\d+|\d+\s*[sm](?![a-z])/i.test(raw)) {
+    return raw;
+  }
+  if (/\/\s*(?:lado|cada|perna|bra[cç]o)s?\b/i.test(raw)) {
+    return raw.replace(/(\d+)\s*(\/\s*(?:lado|cada|perna|bra[cç]o)s?)/i, '$1 reps$2');
+  }
+  return `${raw} reps`;
+}
+
+function getCompactCoachCue(suggestion, last, kgStep) {
+  if (!suggestion) return '';
+  const stepText = formatPtNumber(Math.max(0.5, Number(kgStep) || 2.5));
+  if (suggestion.tone === 'up') {
+    return `subir +${stepText} kg`;
+  }
+  if (suggestion.tone === 'down') {
+    return `aliviar −${stepText} kg`;
+  }
+  if (suggestion.tone === 'reps') {
+    return '+1 rep';
+  }
+  if (last && suggestion.suggestedReps > last.reps) {
+    return '+1 rep';
+  }
+  if (/estagnad|plat[oô]|3 sess/i.test(suggestion.reason || '')) {
+    return 'consolidar';
+  }
+  if (/Complete todas/i.test(suggestion.reason || '')) {
+    return 'fechar séries';
+  }
+  return 'manter';
+}
+
 function renderCoachCard() {
   const card = document.getElementById('coachCard');
-  if (!card) return;
-  if (!prefs.coachEnabled || !currentDay) {
-    currentCoachSuggestion = null;
-    card.classList.add('hidden');
-    return;
+  const lastPerfRow = document.getElementById('lastPerfRow');
+  const lastPerfEl = document.getElementById('lastPerformance');
+  const evoTag = document.getElementById('liveEvolutionTag');
+  if (!card || !lastPerfRow || !lastPerfEl || !currentDay) return;
+
+  // Garante que #liveEvolutionTag nunca seja removido por replaceChildren()
+  if (evoTag && evoTag.parentNode !== lastPerfRow) {
+    lastPerfRow.appendChild(evoTag);
   }
 
   const ex = currentDay.exercises[exIndex];
   const doneSets = completedSetsMap[exIndex] || [];
-  const suggestion = getCoachSuggestion({
-    exercise: ex,
-    history: getHistory(),
-    todaySets: doneSets,
-    kgStep: prefs.kgStep
-  });
+  const last = currentLastPerf;
+
+  const suggestion = prefs.coachEnabled
+    ? getCoachSuggestion({
+      exercise: ex,
+      history: getHistory(),
+      todaySets: doneSets,
+      kgStep: prefs.kgStep
+    })
+    : null;
   currentCoachSuggestion = suggestion;
 
-  if (!suggestion) {
+  // Estado 2: Coach ativo com sugestão acionável (unifica última vez + meta)
+  if (prefs.coachEnabled && suggestion && suggestion.actionable) {
+    lastPerfRow.classList.add('hidden');
+
+    const toneIcons = { up: '↑', keep: '→', down: '↓', reps: '+' };
+    card.className = `coach-card coach-compact tone-${suggestion.tone}`;
+    card.disabled = false;
     card.replaceChildren();
-    card.classList.add('hidden');
-    return;
-  }
 
-  const toneIcons = { up: '↑', keep: '→', down: '↓', reps: '+', first: '•' };
-  card.className = `coach-card tone-${suggestion.tone}`;
-  card.disabled = !suggestion.actionable;
-  card.setAttribute(
-    'aria-label',
-    suggestion.actionable
-      ? `Coach: ${suggestion.badge}, alvo ${suggestion.targetLabel}. Toque para aplicar.`
-      : `Coach: ${suggestion.badge}, alvo ${suggestion.targetLabel}.`
-  );
-  card.replaceChildren();
+    const mainRow = document.createElement('div');
+    mainRow.className = 'coach-compact-main';
 
-  const top = document.createElement('div');
-  top.className = 'coach-top';
+    const left = document.createElement('span');
+    left.className = 'coach-compact-left';
+    const iconEl = document.createElement('span');
+    iconEl.className = 'coach-icon';
+    iconEl.textContent = toneIcons[suggestion.tone] || '→';
+    const targetEl = document.createElement('span');
+    targetEl.className = 'coach-compact-target';
+    targetEl.textContent = `Meta: ${suggestion.targetLabel}`;
+    left.appendChild(iconEl);
+    left.appendChild(targetEl);
 
-  const badgeWrap = document.createElement('span');
-  badgeWrap.className = 'coach-badge-wrap';
-  const iconEl = document.createElement('span');
-  iconEl.className = 'coach-icon';
-  iconEl.textContent = toneIcons[suggestion.tone] || '→';
-  const badgeEl = document.createElement('span');
-  badgeEl.className = 'coach-badge';
-  badgeEl.textContent = suggestion.badge;
-  badgeWrap.appendChild(iconEl);
-  badgeWrap.appendChild(badgeEl);
-
-  const right = document.createElement('span');
-  right.className = 'coach-right';
-  const targetEl = document.createElement('span');
-  targetEl.className = 'coach-target';
-  targetEl.textContent = suggestion.targetLabel;
-  right.appendChild(targetEl);
-  if (suggestion.actionable) {
+    const right = document.createElement('span');
+    right.className = 'coach-compact-right';
+    if (evoTag) right.appendChild(evoTag);
     const useEl = document.createElement('span');
     useEl.className = 'coach-use-tag';
     useEl.textContent = 'Usar';
     right.appendChild(useEl);
+
+    mainRow.appendChild(left);
+    mainRow.appendChild(right);
+
+    const subRow = document.createElement('div');
+    subRow.className = 'coach-compact-sub';
+    const cue = getCompactCoachCue(suggestion, last, prefs.kgStep);
+    let refText = '';
+    if (last) {
+      const shortDate = formatShortDate(last.date);
+      refText = last.kg > 0
+        ? `Última (${shortDate}): ${formatPtNumber(last.kg)} kg × ${last.reps}`
+        : `Última (${shortDate}): ${last.reps} reps`;
+    } else if (doneSets.length > 0) {
+      const prev = doneSets[doneSets.length - 1];
+      refText = prev.kg > 0
+        ? `Anterior hoje: ${formatPtNumber(prev.kg)} kg × ${prev.reps}`
+        : `Anterior hoje: ${prev.reps} reps`;
+    }
+    const subText = [refText, cue].filter(Boolean).join(' · ');
+    subRow.textContent = subText;
+
+    card.setAttribute(
+      'aria-label',
+      `Coach: Meta ${suggestion.targetLabel}. ${subText}. Toque para aplicar.`
+    );
+
+    card.appendChild(mainRow);
+    if (subText) card.appendChild(subRow);
+    card.classList.remove('hidden');
+    return;
   }
 
-  top.appendChild(badgeWrap);
-  top.appendChild(right);
+  // Estados 1 e 3: apenas uma linha enxuta sem caixa do Coach
+  card.replaceChildren();
+  card.classList.add('hidden');
+  lastPerfRow.classList.remove('hidden');
 
-  const reasonEl = document.createElement('div');
-  reasonEl.className = 'coach-reason';
-  reasonEl.textContent = suggestion.reason;
-
-  card.appendChild(top);
-  card.appendChild(reasonEl);
-  card.classList.remove('hidden');
+  if (last) {
+    // Estado 3: com histórico + Coach desligado (ou sem faixa numérica)
+    const shortDate = formatShortDate(last.date);
+    const kgText = formatPtNumber(last.kg);
+    lastPerfEl.className = 'last-perf';
+    lastPerfEl.textContent = last.kg > 0
+      ? `Última (${shortDate}): ${kgText} kg × ${last.reps}`
+      : `Última (${shortDate}): ${last.reps} reps`;
+    lastPerfEl.disabled = false;
+    lastPerfEl.title = 'Toque para copiar carga e repetições';
+    lastPerfEl.setAttribute(
+      'aria-label',
+      last.kg > 0
+        ? `Última vez em ${last.date}: ${kgText} kg por ${last.reps} repetições. Toque para copiar.`
+        : `Última vez em ${last.date}: ${last.reps} repetições. Toque para copiar.`
+    );
+  } else {
+    // Estado 1: primeira vez (sem histórico)
+    lastPerfEl.className = 'last-perf is-first';
+    lastPerfEl.textContent = (prefs.coachEnabled && suggestion?.range?.max)
+      ? `1ª vez · mire ${suggestion.range.max} reps (1–2 na reserva)`
+      : 'Primeiro registro deste exercício';
+    lastPerfEl.disabled = true;
+    lastPerfEl.removeAttribute('title');
+    lastPerfEl.removeAttribute('aria-label');
+  }
 }
 
 function syncLiveEvolution() {
@@ -868,11 +960,10 @@ function renderExercise({ animateSwitch = false, pulseSetIdx = -1 } = {}) {
     exCard.classList.add('ex-switching');
   }
 
-  badges.appendChild(makeBadge(`Ordem ${ex.order}`));
   if (ex.isWarmup) badges.appendChild(makeBadge('Aquecimento', 'warmup'));
   if (ex.supersetGroup) badges.appendChild(makeBadge(`Superset ${ex.supersetGroup}`, 'superset'));
-  if (ex.isFailure) badges.appendChild(makeBadge('Falha / Intensidade', 'failure'));
   if (isComplete) badges.appendChild(makeBadge('Concluído', 'done'));
+  badges.classList.toggle('hidden', badges.children.length === 0);
 
   const demoBtnEl = document.getElementById('btnExerciseDemo');
   if (demoBtnEl) {
@@ -881,8 +972,10 @@ function renderExercise({ animateSwitch = false, pulseSetIdx = -1 } = {}) {
 
   document.getElementById('exerciseName').textContent = ex.name;
   const noteEl = document.getElementById('exerciseNote');
-  noteEl.textContent = ex.notes || '';
-  noteEl.classList.toggle('hidden', !ex.notes);
+  const noteText = ex.notes || (ex.isFailure ? 'Falha / intensidade' : '');
+  noteEl.textContent = noteText;
+  noteEl.classList.toggle('is-failure', Boolean(ex.isFailure));
+  noteEl.classList.toggle('hidden', !noteText);
 
   const pillsEl = document.getElementById('setPills');
   pillsEl.replaceChildren();
@@ -895,6 +988,12 @@ function renderExercise({ animateSwitch = false, pulseSetIdx = -1 } = {}) {
     if (i === pulseSetIdx) pill.classList.add('just-done');
     pillsEl.appendChild(pill);
   }
+
+  const shownRest = ex.supersetGroup ? getGroupRestSeconds(currentDay.exercises, ex.supersetGroup) : ex.restSeconds;
+  const restLabel = ex.supersetGroup
+    ? (shownRest ? `Descanso ${shownRest}s/volta` : 'Direto')
+    : (shownRest ? `Descanso ${shownRest}s` : 'Direto');
+  document.getElementById('exerciseMetaLine').textContent = `Alvo ${formatTargetRepsLabel(ex.reps)} · ${restLabel}`;
 
   // Contexto claro do próximo passo no superset
   const ssHintEl = document.getElementById('supersetHint');
@@ -918,21 +1017,7 @@ function renderExercise({ animateSwitch = false, pulseSetIdx = -1 } = {}) {
     ssHintEl.classList.add('hidden');
   }
 
-  const last = getLastPerformance(ex.name, setNum);
-  currentLastPerf = last;
-  const lastPerfEl = document.getElementById('lastPerformance');
-  if (last) {
-    const kgText = formatPtNumber(last.kg);
-    lastPerfEl.textContent = `Última vez (${last.date}): ${kgText} kg × ${last.reps} reps`;
-    lastPerfEl.disabled = false;
-    lastPerfEl.title = 'Toque para copiar carga e repetições';
-    lastPerfEl.setAttribute('aria-label', `Última vez em ${last.date}: ${kgText} kg por ${last.reps} repetições. Toque para copiar.`);
-  } else {
-    lastPerfEl.textContent = 'Primeiro registro deste exercício';
-    lastPerfEl.disabled = true;
-    lastPerfEl.removeAttribute('title');
-    lastPerfEl.removeAttribute('aria-label');
-  }
+  currentLastPerf = getLastPerformance(ex.name, setNum);
 
   const sessionSetsEl = document.getElementById('sessionSets');
   sessionSetsEl.replaceChildren();
@@ -956,13 +1041,6 @@ function renderExercise({ animateSwitch = false, pulseSetIdx = -1 } = {}) {
   } else {
     sessionSetsEl.classList.add('hidden');
   }
-
-  document.getElementById('metaSet').textContent = isComplete ? `${doneSets.length}/${ex.sets}` : `${setNum}/${ex.sets}`;
-  document.getElementById('metaReps').textContent = ex.reps;
-  const shownRest = ex.supersetGroup ? getGroupRestSeconds(currentDay.exercises, ex.supersetGroup) : ex.restSeconds;
-  document.getElementById('metaRest').textContent = ex.supersetGroup
-    ? (shownRest ? `${shownRest}s/volta` : 'Direto')
-    : (shownRest ? `${shownRest}s` : 'Direto');
 
   document.getElementById('btnCompleteSet').textContent = isComplete
     ? `Adicionar série extra (${setNum})`
@@ -1840,13 +1918,14 @@ document.getElementById('btnDemoToggleView').addEventListener('click', () => {
   syncDemoUi();
 });
 
-document.querySelectorAll('.chip[data-step]').forEach(btn => {
-  btn.addEventListener('click', () => {
-    prefs.kgStep = parseFloat(btn.dataset.step);
-    savePrefs(prefs);
-    updateStepChips();
-    renderCoachCard();
-  });
+document.getElementById('btnStepCycle').addEventListener('click', () => {
+  const curIdx = KG_STEPS.indexOf(Number(prefs.kgStep));
+  const nextIdx = curIdx >= 0 ? (curIdx + 1) % KG_STEPS.length : 0;
+  prefs.kgStep = KG_STEPS[nextIdx];
+  savePrefs(prefs);
+  updateStepChips();
+  renderCoachCard();
+  syncLiveEvolution();
 });
 
 document.getElementById('btnSkipRest').addEventListener('click', () => closeRest(true));
@@ -1976,6 +2055,7 @@ document.getElementById('toggleCoach').addEventListener('change', (e) => {
   savePrefs(prefs);
   if (currentDay && !document.getElementById('view-workout').classList.contains('hidden')) {
     renderCoachCard();
+    syncLiveEvolution();
   }
 });
 

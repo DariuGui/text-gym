@@ -206,71 +206,52 @@
         </div>
       </header>
 
-      <div id="tempoBanner" class="tempo-banner hidden" role="status" aria-live="off"></div>
-
-      <div class="progress-bar" aria-hidden="true"><div class="progress-fill" id="progressFill"></div></div>
-      <div class="row between">
-        <span class="muted" id="dayTitleSmall"></span>
-        <button type="button" class="btn-inline" id="btnOpenExerciseList" aria-haspopup="dialog" aria-label="Ver todos os exercícios" title="Ver todos os exercícios">
-          <span id="exerciseCounter">Ex. 1/6</span>
-          <svg class="icon sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6h13"/><path d="M8 12h13"/><path d="M8 18h13"/><path d="M3 6h.01"/><path d="M3 12h.01"/><path d="M3 18h.01"/></svg>
-        </button>
+      <div class="workout-progress-wrap">
+        <div class="progress-bar" aria-hidden="true"><div class="progress-fill" id="progressFill"></div></div>
+        <div class="row between">
+          <span class="muted workout-day-small" id="dayTitleSmall"></span>
+          <button type="button" class="btn-inline" id="btnOpenExerciseList" aria-haspopup="dialog" aria-label="Ver todos os exercícios" title="Ver todos os exercícios">
+            <span id="exerciseCounter">Ex. 1/6</span>
+            <svg class="icon sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6h13"/><path d="M8 12h13"/><path d="M8 18h13"/><path d="M3 6h.01"/><path d="M3 12h.01"/><path d="M3 18h.01"/></svg>
+          </button>
+        </div>
       </div>
 
       <div class="card exercise-card" id="exerciseCard">
-        <div class="exercise-card-top">
-          <div class="badge-row" id="exerciseBadges"></div>
+        <div class="exercise-card-head">
+          <div class="exercise-card-main">
+            <div class="badge-row hidden" id="exerciseBadges"></div>
+            <h2 class="exercise-title" id="exerciseName"></h2>
+          </div>
           <div class="exercise-card-actions">
-            <button type="button" class="btn-progress-inline" id="btnExerciseProgress" aria-label="Ver progresso deste exercício">
-              <svg class="icon sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3v18h18"/><path d="m7 14 4-4 3 3 5-6"/></svg>
-              <span>Progresso</span>
+            <button type="button" class="btn-card-icon" id="btnExerciseProgress" aria-label="Ver progresso deste exercício" title="Progresso">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3v18h18"/><path d="m7 14 4-4 3 3 5-6"/></svg>
             </button>
-            <button type="button" class="btn-demo hidden" id="btnExerciseDemo" aria-haspopup="dialog" aria-label="Ver demonstração do exercício">
-              <svg class="icon sm" viewBox="0 0 24 24" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"/></svg>
-              <span>Demo</span>
+            <button type="button" class="btn-card-icon is-demo hidden" id="btnExerciseDemo" aria-haspopup="dialog" aria-label="Ver demonstração do exercício" title="Demonstração">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"/></svg>
             </button>
           </div>
         </div>
-        <h2 class="exercise-title" id="exerciseName"></h2>
-        <div class="muted" id="exerciseNote"></div>
+        <div class="muted exercise-note" id="exerciseNote"></div>
         <div class="set-pills" id="setPills" aria-hidden="true"></div>
+        <div class="exercise-meta-line" id="exerciseMetaLine"></div>
         <div class="superset-hint hidden" id="supersetHint"></div>
-        <div class="last-perf-row">
-          <button type="button" class="last-perf" id="lastPerformance" disabled></button>
-          <span class="evo-tag hidden" id="liveEvolutionTag"></span>
+        <div class="context-slot" id="contextSlot">
+          <div class="last-perf-row" id="lastPerfRow">
+            <button type="button" class="last-perf" id="lastPerformance" disabled></button>
+            <span class="evo-tag hidden" id="liveEvolutionTag"></span>
+          </div>
+          <button type="button" class="coach-card coach-compact hidden" id="coachCard"></button>
         </div>
-        <button type="button" class="coach-card hidden" id="coachCard"></button>
         <div class="session-sets hidden" id="sessionSets"></div>
-
-        <div class="meta-strip" aria-label="Parâmetros da série">
-          <div class="meta-cell">
-            <div class="label">Série</div>
-            <div class="val" id="metaSet">1/3</div>
-          </div>
-          <div class="meta-cell">
-            <div class="label">Alvo Reps</div>
-            <div class="val" id="metaReps">8–12</div>
-          </div>
-          <div class="meta-cell">
-            <div class="label">Descanso</div>
-            <div class="val" id="metaRest">90s</div>
-          </div>
-        </div>
       </div>
 
-      <div class="step-chips" role="group" aria-label="Passo de carga em kg">
-        <span class="muted step-label">Incremento (kg)</span>
-        <div class="step-chips-group">
-          <button type="button" class="chip" data-step="1" aria-pressed="false">1</button>
-          <button type="button" class="chip" data-step="2" aria-pressed="false">2</button>
-          <button type="button" class="chip" data-step="2.5" aria-pressed="false">2.5</button>
-          <button type="button" class="chip" data-step="5" aria-pressed="false">5</button>
-        </div>
-      </div>
-
-      <div class="row grow">
+      <div class="row grow workout-steppers">
         <div class="stepper-box">
-          <div class="stepper-label">Carga (kg)</div>
+          <div class="stepper-head">
+            <span class="stepper-label">Carga (kg)</span>
+            <button type="button" class="chip step-cycle-chip" id="btnStepCycle" aria-label="Incremento de carga: 2,5 kg — tocar para alternar" title="Incremento de carga: ±2,5 kg">±2.5</button>
+          </div>
           <div class="stepper-controls">
             <button type="button" id="btnKgMinus" aria-label="Diminuir carga">−</button>
             <input type="text" inputmode="decimal" enterkeyhint="next" id="inputKg" value="0" placeholder="0" aria-label="Carga em kg" />
@@ -278,7 +259,9 @@
           </div>
         </div>
         <div class="stepper-box">
-          <div class="stepper-label">Reps feitas</div>
+          <div class="stepper-head center">
+            <span class="stepper-label">Reps feitas</span>
+          </div>
           <div class="stepper-controls">
             <button type="button" id="btnRepsMinus" aria-label="Diminuir repetições">−</button>
             <input type="text" inputmode="numeric" enterkeyhint="done" id="inputReps" value="10" placeholder="10" aria-label="Repetições feitas" />
