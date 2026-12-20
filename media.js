@@ -100,6 +100,13 @@ export const EXERCISE_MEDIA_CATALOG = [
     match: ['remada baixa', 'remada na maquina', 'remada sentada', 'remada']
   },
   {
+    id: 'triceps-frances',
+    title: 'Tríceps francês no cabo',
+    muscles: 'Tríceps (cabeça longa)',
+    src: './assets/exercises/triceps-frances.jpg',
+    match: ['triceps frances', 'frances no cabo', 'frances']
+  },
+  {
     id: 'triceps-polia',
     title: 'Tríceps corda na polia',
     muscles: 'Tríceps',
@@ -107,11 +114,75 @@ export const EXERCISE_MEDIA_CATALOG = [
     match: ['triceps corda', 'triceps na polia', 'triceps polia', 'triceps barra']
   },
   {
+    id: 'rosca-martelo',
+    title: 'Rosca martelo com halteres',
+    muscles: 'Bíceps · Braquial · Antebraço',
+    src: './assets/exercises/rosca-martelo.jpg',
+    match: ['rosca martelo', 'martelo']
+  },
+  {
     id: 'rosca-direta',
     title: 'Rosca direta',
     muscles: 'Bíceps',
     src: './assets/exercises/rosca-direta.jpg',
     match: ['rosca direta', 'rosca biceps']
+  },
+  {
+    id: 'agachamento-goblet',
+    title: 'Agachamento Goblet',
+    muscles: 'Quadríceps · Glúteos',
+    src: './assets/exercises/agachamento-goblet.jpg',
+    match: ['goblet', ['agachamento', 'peso no peito'], ['agachamento', 'calice']]
+  },
+  {
+    id: 'agachamento',
+    title: 'Agachamento livre / Hack / Smith',
+    muscles: 'Quadríceps · Glúteos',
+    src: './assets/exercises/agachamento.jpg',
+    match: ['agachamento', 'hack', 'smith']
+  },
+  {
+    id: 'leg-press',
+    title: 'Leg Press 45°',
+    muscles: 'Quadríceps · Glúteos',
+    src: './assets/exercises/leg-press.jpg',
+    match: ['leg press', 'legpress'],
+    exclude: ['panturrilha', 'gemeos', 'calf']
+  },
+  {
+    id: 'stiff',
+    title: 'Stiff com halteres ou barra',
+    muscles: 'Posterior de coxa · Glúteos',
+    src: './assets/exercises/stiff.jpg',
+    match: ['stiff', 'terra romeno', 'rdl']
+  },
+  {
+    id: 'mesa-flexora',
+    title: 'Mesa / Cadeira flexora',
+    muscles: 'Posterior de coxa',
+    src: './assets/exercises/mesa-flexora.jpg',
+    match: ['mesa flexora', 'cadeira flexora', 'flexora']
+  },
+  {
+    id: 'cadeira-extensora',
+    title: 'Cadeira extensora',
+    muscles: 'Quadríceps',
+    src: './assets/exercises/cadeira-extensora.jpg',
+    match: ['cadeira extensora', 'extensora']
+  },
+  {
+    id: 'cadeira-abdutora',
+    title: 'Cadeira abdutora',
+    muscles: 'Glúteo médio · Quadril lateral',
+    src: './assets/exercises/cadeira-abdutora.jpg',
+    match: ['cadeira abdutora', 'abdutora', ['abducao', 'maquina']]
+  },
+  {
+    id: 'elevacao-pelvica',
+    title: 'Elevação pélvica (Hip Thrust)',
+    muscles: 'Glúteos',
+    src: './assets/exercises/elevacao-pelvica.jpg',
+    match: ['elevacao pelvica', 'hip thrust']
   }
 ];
 
@@ -120,6 +191,7 @@ export function matchExerciseMedia(exerciseName) {
   if (!key) return null;
 
   for (const item of EXERCISE_MEDIA_CATALOG) {
+    if (item.exclude && item.exclude.some((tok) => key.includes(tok))) continue;
     const matched = item.match.some((rule) => {
       if (Array.isArray(rule)) {
         return rule.every((token) => key.includes(token));
