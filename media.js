@@ -164,6 +164,13 @@ export const EXERCISE_MEDIA_CATALOG = [
     match: ['stiff', 'terra romeno', 'rdl']
   },
   {
+    id: 'flexao-joelho-bola-suica',
+    title: 'Flexão de joelho na bola suíça',
+    muscles: 'Posterior de coxa · Glúteos',
+    src: './assets/exercises/flexao-joelho-bola-suica.jpg',
+    match: [['flexao', 'joelho', 'bola'], ['flexao', 'bola']]
+  },
+  {
     id: 'mesa-flexora',
     title: 'Mesa / Cadeira flexora',
     muscles: 'Posterior de coxa',
@@ -183,6 +190,20 @@ export const EXERCISE_MEDIA_CATALOG = [
     muscles: 'Glúteo médio · Quadril lateral',
     src: './assets/exercises/cadeira-abdutora.jpg',
     match: ['cadeira abdutora', 'abdutora', ['abducao', 'maquina']]
+  },
+  {
+    id: 'abducao-quadril-solo',
+    title: 'Abdução de quadril unilateral (solo)',
+    muscles: 'Glúteo médio · Quadril lateral',
+    src: './assets/exercises/abducao-quadril-solo.jpg',
+    match: [['abducao', 'quadril'], ['abducao', 'solo'], ['abducao', 'unilateral']]
+  },
+  {
+    id: 'aducao-bola-suica',
+    title: 'Adução isométrica na bola suíça',
+    muscles: 'Adutores (parte interna da coxa)',
+    src: './assets/exercises/aducao-bola-suica.jpg',
+    match: [['aducao', 'bola']]
   },
   {
     id: 'cadeira-adutora',
@@ -225,6 +246,69 @@ export const EXERCISE_MEDIA_CATALOG = [
     muscles: 'Reto abdominal',
     src: './assets/exercises/abdominal-crunch.jpg',
     match: ['crunch', 'abdominal supra', 'abdominal na maquina']
+  },
+  {
+    id: 'prancha',
+    title: 'Prancha abdominal / ventral',
+    muscles: 'Core · Reto abdominal · Transverso',
+    src: './assets/exercises/prancha.jpg',
+    match: ['prancha ventral', 'prancha abdominal', 'prancha']
+  },
+  {
+    id: 'alongar-iliopsoas',
+    title: 'Alongar iliopsoas (Solo)',
+    muscles: 'Iliopsoas · Flexores do quadril',
+    src: './assets/exercises/alongar-iliopsoas.jpg',
+    match: ['iliopsoas', ['alongar', 'quadril']]
+  },
+  {
+    id: 'alongamento-melhor-do-mundo',
+    title: 'Alongamento "Melhor do mundo"',
+    muscles: 'Mobilidade torácica · Quadril',
+    src: './assets/exercises/alongamento-melhor-do-mundo.jpg',
+    match: ['melhor do mundo', 'worlds greatest']
+  },
+  {
+    id: 'alongar-posterior',
+    title: 'Alongar posterior de coxa',
+    muscles: 'Posterior de coxa (isquiotibiais)',
+    src: './assets/exercises/alongar-posterior.jpg',
+    match: [['alongar', 'posterior'], ['alongamento', 'posterior']]
+  },
+  {
+    id: 'gato-cavalo',
+    title: 'Gato / Cavalo',
+    muscles: 'Mobilidade da coluna',
+    src: './assets/exercises/gato-cavalo.jpg',
+    match: ['gato cavalo', 'gato/cavalo', ['gato', 'cavalo'], 'cat cow']
+  },
+  {
+    id: 'perdigueiro',
+    title: 'Perdigueiro',
+    muscles: 'Core · Lombar · Glúteos',
+    src: './assets/exercises/perdigueiro.jpg',
+    match: ['perdigueiro', 'bird dog']
+  },
+  {
+    id: 'iwt-ywt',
+    title: 'IWT (Y-W-T)',
+    muscles: 'Trapézio médio/inferior · Posterior de ombro',
+    src: './assets/exercises/iwt-ywt.jpg',
+    match: ['iwt', 'ywt', 'y-w-t', 'y w t']
+  },
+  {
+    id: 'abracar-bola-suica',
+    title: 'Abraçar bola suíça (Solo)',
+    muscles: 'Lombar · Costas · Relaxamento',
+    src: './assets/exercises/abracar-bola-suica.jpg',
+    match: [['abracar', 'bola']]
+  },
+  {
+    id: 'deitar-bola-suica',
+    title: 'Deitar na bola suíça',
+    muscles: 'Extensão torácica · Peitoral',
+    src: './assets/exercises/deitar-bola-suica.jpg',
+    match: [['deitar', 'bola']]
   }
 ];
 

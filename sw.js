@@ -1,4 +1,4 @@
-const CACHE_NAME = 'treino-md-v20';
+const CACHE_NAME = 'treino-md-v21';
 
 const ASSETS = [
   './',
@@ -49,7 +49,19 @@ const ASSETS = [
   './assets/exercises/panturrilha.jpg',
   './assets/exercises/abdominal-crunch.jpg',
   './assets/exercises/abdominal-infra.jpg',
-  './assets/exercises/abdominal-bicicleta.jpg'
+  './assets/exercises/abdominal-bicicleta.jpg',
+  './assets/exercises/prancha.jpg',
+  './assets/exercises/alongar-iliopsoas.jpg',
+  './assets/exercises/alongamento-melhor-do-mundo.jpg',
+  './assets/exercises/alongar-posterior.jpg',
+  './assets/exercises/abducao-quadril-solo.jpg',
+  './assets/exercises/gato-cavalo.jpg',
+  './assets/exercises/perdigueiro.jpg',
+  './assets/exercises/iwt-ywt.jpg',
+  './assets/exercises/abracar-bola-suica.jpg',
+  './assets/exercises/deitar-bola-suica.jpg',
+  './assets/exercises/aducao-bola-suica.jpg',
+  './assets/exercises/flexao-joelho-bola-suica.jpg'
 ];
 
 self.addEventListener('install', (event) => {
