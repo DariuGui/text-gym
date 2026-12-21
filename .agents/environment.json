@@ -1,5 +1,5 @@
 {
-  "install": "chmod +x android/gradlew && ./android/gradlew -p android --no-daemon assembleDebug && node --test tests.mjs",
+  "install": "node --test tests.mjs",
   "terminals": [
     {
       "name": "PWA Dev Server",
