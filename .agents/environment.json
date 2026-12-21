@@ -1,0 +1,9 @@
+{
+  "install": "chmod +x android/gradlew && ./android/gradlew -p android --no-daemon assembleDebug && node --test tests.mjs",
+  "terminals": [
+    {
+      "name": "PWA Dev Server",
+      "command": "python3 -m http.server 8000"
+    }
+  ]
+}
