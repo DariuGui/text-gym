@@ -328,7 +328,7 @@ function formatMinCompact(seconds) {
   return `${Math.max(1, Math.round(seconds / 60))} min`;
 }
 
-export function initTempoSheet({ getPrefs, onPrefsChange, hasActiveSession, onStartWorkout }) {
+export function initTempoSheet({ getPrefs, onPrefsChange, hasActiveSession, onStartWorkout, confirmDialog }) {
   const sheet = document.getElementById('tempoSheet');
   if (!sheet) {
     return { open() {}, close() {}, isOpen: () => false };
@@ -615,10 +615,20 @@ export function initTempoSheet({ getPrefs, onPrefsChange, hasActiveSession, onSt
     renderSheet();
   });
 
-  btnStart.addEventListener('click', () => {
+  btnStart.addEventListener('click', async () => {
     if (!lastPlan || lastPlan.adapted.totalSets <= 0) return;
-    if (hasActiveSession() && !confirm('Já existe um treino em andamento. Deseja substituí-lo pelo Treino no tempo?')) {
-      return;
+    if (hasActiveSession()) {
+      const ok = confirmDialog
+        ? (await confirmDialog({
+          kicker: 'Treino em andamento',
+          title: 'Substituir sessão atual?',
+          message: 'Já existe um treino em andamento. Deseja substituí-lo pelo Treino no tempo?',
+          confirmLabel: 'Substituir e começar',
+          confirmTone: 'danger',
+          cancelLabel: 'Voltar'
+        })) === 'confirm'
+        : confirm('Já existe um treino em andamento. Deseja substituí-lo pelo Treino no tempo?');
+      if (!ok) return;
     }
     const dayToStart = lastPlan.adaptedDay;
     close();

@@ -165,7 +165,7 @@
     const blob = downloadName && blobRegistry.has(href) ? blobRegistry.get(href) : null;
 
     if (downloadName && blob) {
-      const mimeType = blob.type || 'application/octet-stream';
+      const mimeType = String(blob.type || 'application/octet-stream').split(';')[0].trim() || 'application/octet-stream';
       const statusEl = document.getElementById('backupStatus');
       if (statusEl) statusEl.textContent = 'Escolha onde salvar o arquivo...';
       blob.text()
@@ -173,7 +173,7 @@
           bridge.saveTextFile(downloadName, mimeType, text);
         })
         .catch(() => {
-          window.__treinoFileSaved('error', 'Falha ao ler os dados do backup');
+          window.__treinoFileSaved('error', 'Falha ao ler os dados do arquivo');
         });
       return;
     }
@@ -259,14 +259,36 @@
     }
   };
 
-  // 7. Suppress duplicate WebView beep/vibration when native service already alerted.
+  // 7. Atomically claim completion alert so either JS or RestTimerService alerts (never both).
   window.__treinoShouldSuppressRestAlert = (endAtMs) => {
     const numeric = Number(endAtMs || 0);
     if (!numeric) return false;
     try {
+      if (typeof bridge.tryClaimRestAlert === 'function') {
+        return !bridge.tryClaimRestAlert(String(Math.round(numeric)));
+      }
       return Boolean(bridge.wasRestAlertedNatively(String(Math.round(numeric))));
     } catch {
       return false;
+    }
+  };
+
+  // 7b. Notification permission status & re-enable trigger for Settings UI.
+  window.__treinoAndroidNotifications = {
+    getStatus() {
+      try {
+        if (typeof bridge.areNotificationsEnabled === 'function') {
+          return { supported: true, granted: Boolean(bridge.areNotificationsEnabled()) };
+        }
+      } catch {}
+      return { supported: false, granted: true };
+    },
+    requestPermission() {
+      try {
+        if (typeof bridge.requestNotificationPermission === 'function') {
+          bridge.requestNotificationPermission();
+        }
+      } catch {}
     }
   };
 

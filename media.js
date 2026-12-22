@@ -280,7 +280,7 @@ export const EXERCISE_MEDIA_CATALOG = [
     title: 'Gato / Cavalo',
     muscles: 'Mobilidade da coluna',
     src: './assets/exercises/gato-cavalo.jpg',
-    match: ['gato cavalo', 'gato/cavalo', ['gato', 'cavalo'], 'cat cow']
+    match: ['gato cavalo', ['gato', 'cavalo'], 'cat cow']
   },
   {
     id: 'perdigueiro',
@@ -294,7 +294,7 @@ export const EXERCISE_MEDIA_CATALOG = [
     title: 'IWT (Y-W-T)',
     muscles: 'Trapézio médio/inferior · Posterior de ombro',
     src: './assets/exercises/iwt-ywt.jpg',
-    match: ['iwt', 'ywt', 'y-w-t', 'y w t']
+    match: ['iwt', 'ywt', 'y w t']
   },
   {
     id: 'abracar-bola-suica',

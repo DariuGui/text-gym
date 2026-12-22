@@ -1,23 +1,32 @@
-const CACHE_NAME = 'treino-md-v21';
+const CACHE_NAME = 'treino-md-v22';
+const NETWORK_TIMEOUT_MS = 2500;
 
-const ASSETS = [
+const CORE_ASSETS = [
   './',
   './index.html',
   './styles.css',
   './tempo.css',
   './app.js',
+  './audio.js',
   './coach.js',
+  './demo-sheet.js',
+  './iso-timer.js',
   './media.js',
   './parser.js',
   './progress.js',
   './progress-ui.js',
   './scheduler.js',
+  './sheets.js',
   './storage.js',
   './tempo.js',
+  './ui-dialogs.js',
   './manifest.json',
   './icon.svg',
   './icon-192.png',
-  './icon-512.png',
+  './icon-512.png'
+];
+
+const IMAGE_ASSETS = [
   './assets/exercises/supino-inclinado.jpg',
   './assets/exercises/supino-reto.jpg',
   './assets/exercises/crucifixo-maquina.jpg',
@@ -64,10 +73,32 @@ const ASSETS = [
   './assets/exercises/flexao-joelho-bola-suica.jpg'
 ];
 
+function isStaticMediaRequest(pathname) {
+  return pathname.includes('/assets/exercises/') || /\.(jpg|jpeg|png|webp|svg|ico)$/i.test(pathname);
+}
+
+function fetchWithTimeout(request, timeoutMs) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('Network timeout')), timeoutMs);
+    fetch(request)
+      .then((res) => {
+        clearTimeout(timer);
+        resolve(res);
+      })
+      .catch((err) => {
+        clearTimeout(timer);
+        reject(err);
+      });
+  });
+}
+
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME)
-      .then((cache) => cache.addAll(ASSETS))
+    caches.open(CACHE_NAME).then(async (cache) => {
+      await cache.addAll(CORE_ASSETS);
+      // Imagens são pré-cacheadas de forma resiliente para 1 falha de rede não abortar o update
+      await Promise.allSettled(IMAGE_ASSETS.map((asset) => cache.add(asset)));
+    })
   );
 });
 
@@ -95,8 +126,26 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
   if (url.origin !== self.location.origin) return;
 
+  // Cache-first para imagens e ícones: carregamento instantâneo mesmo com 4G fraco na academia
+  if (isStaticMediaRequest(url.pathname)) {
+    event.respondWith(
+      caches.match(event.request).then((cached) => {
+        if (cached) return cached;
+        return fetch(event.request).then((response) => {
+          if (response && response.ok) {
+            const copy = response.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
+          }
+          return response;
+        }).catch(() => Response.error());
+      })
+    );
+    return;
+  }
+
+  // Network-first com timeout curto para app shell (HTML/JS/CSS)
   event.respondWith(
-    fetch(event.request)
+    fetchWithTimeout(event.request, NETWORK_TIMEOUT_MS)
       .then((response) => {
         if (response && response.ok) {
           const copy = response.clone();

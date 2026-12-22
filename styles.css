@@ -2689,6 +2689,201 @@ html.font-lg .prog-axis-label {
   font-size: 11.5px;
 }
 
+/* --- Personal Exercise Note & Rename Sheet --- */
+
+.btn-card-icon.has-note {
+  color: var(--accent);
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+}
+
+.personal-note-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: fit-content;
+  max-width: 100%;
+  padding: 6px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: 0.8rem;
+  line-height: 1.3;
+  text-align: left;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.personal-note-pill:active {
+  transform: scale(0.98);
+}
+
+.personal-note-banner {
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--text);
+  font-size: 0.85rem;
+  line-height: 1.4;
+}
+
+.note-textarea {
+  width: 100%;
+  min-height: 108px;
+  padding: 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background: var(--surface-2);
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: 0.94rem;
+  line-height: 1.45;
+  resize: vertical;
+}
+
+.note-textarea:focus {
+  outline: none;
+  border-color: var(--accent-border);
+}
+
+.sheet-desc {
+  margin: 0;
+  font-size: 0.88rem;
+  line-height: 1.45;
+}
+
+.confirm-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.rename-suggestions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.rename-sugg-chip {
+  font-size: 0.78rem;
+  padding: 6px 10px;
+}
+
+.backup-hint {
+  font-size: 0.78rem;
+  line-height: 1.35;
+}
+
+/* --- Isometric / Timed Exercise Bar --- */
+
+.iso-timer-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background: var(--surface-2);
+  transition: border-color 160ms ease, background 160ms ease;
+}
+
+.iso-timer-bar.is-running {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+}
+
+.iso-timer-bar.is-done {
+  border-color: var(--accent);
+  background: rgba(200, 255, 0, 0.16);
+}
+
+.iso-timer-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.iso-timer-display {
+  font-family: var(--font-mono);
+  font-size: 1.25rem;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: var(--text);
+}
+
+.iso-timer-bar.is-done .iso-timer-display {
+  color: var(--accent);
+}
+
+.iso-timer-status {
+  font-size: 0.76rem;
+  color: var(--muted);
+}
+
+.iso-timer-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+/* --- Editable Set Chips in Summary --- */
+
+button.summary-set-chip.editable {
+  border: 1px solid var(--border-strong);
+  background: var(--surface-3);
+  color: var(--text);
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: border-color 140ms ease, transform 120ms ease;
+}
+
+button.summary-set-chip.editable:active {
+  transform: scale(0.96);
+  border-color: var(--accent-border);
+}
+
+/* --- App Toast --- */
+
+.app-toast {
+  position: fixed;
+  left: 50%;
+  bottom: calc(20px + env(safe-area-inset-bottom));
+  transform: translate(-50%, 16px);
+  z-index: 1200;
+  max-width: min(420px, calc(100vw - 32px));
+  padding: 10px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 0.86rem;
+  font-weight: 600;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 180ms ease, transform 180ms ease;
+}
+
+.app-toast.open {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+
+.app-toast.tone-success {
+  border-color: var(--accent-border);
+}
+
+.app-toast.tone-error {
+  border-color: var(--danger);
+  background: #231417;
+}
+
 /* --- Accessibility: Reduced Motion --- */
 
 @media (prefers-reduced-motion: reduce) {
