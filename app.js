@@ -1,6 +1,15 @@
+import { playRestDoneBeep, releaseWakeLock, requestWakeLock, unlockAudio } from './audio.js';
 import { getCoachSuggestion, getNextWorkoutCoachPlan } from './coach.js';
+import { initDemoSheet } from './demo-sheet.js';
+import { initIsoTimer } from './iso-timer.js';
 import { matchExerciseMedia } from './media.js';
-import { DEFAULT_MD, TEMPLATE_MD, normalizeKey, parseMarkdown } from './parser.js';
+import {
+  DEFAULT_MD,
+  TEMPLATE_MD,
+  normalizeKey,
+  parseMarkdown,
+  parseTimePrescriptionSeconds
+} from './parser.js';
 import { initProgressView } from './progress-ui.js';
 import { computeSessionPRs, formatShortDate, isNewExercisePR } from './progress.js';
 import {
@@ -13,28 +22,60 @@ import {
   roundKg
 } from './scheduler.js';
 import {
+  bindFastNumericInput,
+  bindRepeatableButton,
+  initEditSetSheet,
+  initExerciseNoteSheet,
+  initRenameExerciseSheet
+} from './sheets.js';
+import {
+  applyBackupImport,
   clearActiveSession,
   computeExerciseEvolution,
-  deleteHistoryEntry,
+  createFullBackupPayload,
+  deleteHistoryEntryById,
   deletePlan,
+  findPlanByName,
   formatPtNumber,
+  getExerciseNote,
   getHistory,
   getLastPerformance,
   getPreviousExerciseSets,
   loadActiveSession,
   loadPrefs,
   loadSavedPlans,
-  replaceHistory,
+  mergeExerciseKeyInHistory,
+  parseAndValidateBackup,
+  requestPersistentStorage,
   saveActiveSession as persistActiveSession,
+  saveExerciseNote,
   saveHistoryEntry,
   savePlan,
   savePrefs,
-  validateHistoryImport
+  setStorageErrorHandler,
+  stripMarkdownExtension,
+  updateHistorySet
 } from './storage.js';
 import { estimate, formatTimePlanBanner, initTempoSheet } from './tempo.js';
+import { initConfirmSheet, showToast } from './ui-dialogs.js';
 
-// Estado da aplicação
+// --- Estado da aplicação ---
 const prefs = loadPrefs();
+const confirmDialog = initConfirmSheet();
+const demoSheet = initDemoSheet();
+
+setStorageErrorHandler((err) => {
+  const isQuota = err && (err.name === 'QuotaExceededError' || err.code === 22);
+  showToast(
+    isQuota
+      ? 'Armazenamento local cheio. Exporte um backup JSON e remova dados antigos.'
+      : 'Não foi possível salvar no armazenamento local deste aparelho.',
+    { tone: 'error', durationMs: 4200 }
+  );
+});
+
+requestPersistentStorage();
+
 function applyFontScale() {
   const large = Boolean(prefs.largeText);
   document.documentElement.classList.toggle('font-lg', large);
@@ -42,7 +83,9 @@ function applyFontScale() {
   if (el) el.checked = large;
 }
 applyFontScale();
+
 let currentPlan = null;
+let editingPlanId = null;
 let workoutDays = [];
 let currentDay = null;
 let exIndex = 0;
@@ -63,16 +106,9 @@ let currentCoachSuggestion = null;
 let lastSummaryState = null;
 let pendingRestPulseExIdx = null;
 let pendingRestPulseSetIdx = null;
-let editSetTarget = null;
-let demoTimer = null;
-let demoPlaying = true;
-let demoShowFull = false;
-let demoContractPhase = false;
 let pendingServiceWorker = null;
 let swRegistration = null;
 let swReloading = false;
-let wakeLock = null;
-let audioCtx = null;
 
 function saveActiveSession() {
   if (!currentDay || !workoutStartTime) return;
@@ -89,122 +125,6 @@ function saveActiveSession() {
   });
 }
 
-// --- Áudio & Wake Lock ---
-
-function unlockAudio() {
-  try {
-    const Ctx = window.AudioContext || window.webkitAudioContext;
-    if (!Ctx) return;
-    if (!audioCtx) audioCtx = new Ctx();
-    if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
-  } catch {}
-}
-
-function createBeepWavBlobUrl() {
-  const sampleRate = 22050;
-  const durationSec = 0.45;
-  const numSamples = Math.floor(sampleRate * durationSec);
-  const buffer = new ArrayBuffer(44 + numSamples * 2);
-  const view = new DataView(buffer);
-
-  const writeStr = (offset, str) => {
-    for (let i = 0; i < str.length; i++) view.setUint8(offset + i, str.charCodeAt(i));
-  };
-
-  writeStr(0, 'RIFF');
-  view.setUint32(4, 36 + numSamples * 2, true);
-  writeStr(8, 'WAVE');
-  writeStr(12, 'fmt ');
-  view.setUint32(16, 16, true);
-  view.setUint16(20, 1, true);
-  view.setUint16(22, 1, true);
-  view.setUint32(24, sampleRate, true);
-  view.setUint32(28, sampleRate * 2, true);
-  view.setUint16(32, 2, true);
-  view.setUint16(34, 16, true);
-  writeStr(36, 'data');
-  view.setUint32(40, numSamples * 2, true);
-
-  for (let i = 0; i < numSamples; i++) {
-    const t = i / sampleRate;
-    let sample = 0;
-    if (t < 0.18) {
-      const env = Math.min(1, t / 0.015) * Math.min(1, (0.18 - t) / 0.02);
-      sample = Math.sin(2 * Math.PI * 880 * t) * 0.55 * env;
-    } else if (t >= 0.23 && t < 0.43) {
-      const lt = t - 0.23;
-      const env = Math.min(1, lt / 0.015) * Math.min(1, (0.20 - lt) / 0.02);
-      sample = Math.sin(2 * Math.PI * 1175 * lt) * 0.55 * env;
-    }
-    view.setInt16(44 + i * 2, Math.max(-1, Math.min(1, sample)) * 32767, true);
-  }
-
-  return URL.createObjectURL(new Blob([buffer], { type: 'audio/wav' }));
-}
-
-let fallbackAudioUrl = null;
-
-function playFallbackAudio() {
-  try {
-    if (!fallbackAudioUrl) fallbackAudioUrl = createBeepWavBlobUrl();
-    const audio = new Audio(fallbackAudioUrl);
-    audio.volume = 0.85;
-    audio.play().catch(() => {});
-  } catch {}
-}
-
-async function playRestDoneBeep(force = false) {
-  if (!force && !prefs.soundEnabled) return;
-  try {
-    const Ctx = window.AudioContext || window.webkitAudioContext;
-    if (!Ctx) {
-      playFallbackAudio();
-      return;
-    }
-    if (!audioCtx) audioCtx = new Ctx();
-    if (audioCtx.state === 'suspended') {
-      await audioCtx.resume();
-    }
-    if (audioCtx.state !== 'running') {
-      playFallbackAudio();
-      return;
-    }
-    const now = audioCtx.currentTime + 0.02;
-    [0, 0.24].forEach((offset, idx) => {
-      const osc = audioCtx.createOscillator();
-      const gain = audioCtx.createGain();
-      osc.type = 'triangle';
-      osc.frequency.value = idx === 0 ? 880 : 1175;
-      gain.gain.setValueAtTime(0, now + offset);
-      gain.gain.linearRampToValueAtTime(0.5, now + offset + 0.015);
-      gain.gain.linearRampToValueAtTime(0, now + offset + 0.2);
-      osc.connect(gain);
-      gain.connect(audioCtx.destination);
-      osc.start(now + offset);
-      osc.stop(now + offset + 0.22);
-    });
-  } catch {
-    playFallbackAudio();
-  }
-}
-
-async function requestWakeLock() {
-  try {
-    if ('wakeLock' in navigator && document.visibilityState === 'visible') {
-      if (wakeLock && !wakeLock.released) return;
-      wakeLock = await navigator.wakeLock.request('screen');
-      wakeLock.addEventListener('release', () => { wakeLock = null; });
-    }
-  } catch {}
-}
-
-function releaseWakeLock() {
-  if (wakeLock) {
-    wakeLock.release().catch(() => {});
-    wakeLock = null;
-  }
-}
-
 // --- UI Helpers ---
 
 function showView(id) {
@@ -215,6 +135,7 @@ function showView(id) {
 
 function setInlineError(elId, msg) {
   const el = document.getElementById(elId);
+  if (!el) return;
   if (!msg) {
     el.textContent = '';
     el.classList.add('hidden');
@@ -296,6 +217,30 @@ function updateSoundButtons() {
   quick.classList.toggle('active-toggle', enabled);
   quick.setAttribute('aria-pressed', String(enabled));
   quick.setAttribute('aria-label', enabled ? 'Som ativado — tocar para silenciar' : 'Som silenciado — tocar para ativar');
+}
+
+function syncAndroidNotifRow() {
+  const row = document.getElementById('androidNotifRow');
+  if (!row) return;
+  const api = window.__treinoAndroidNotifications;
+  if (!api || typeof api.getStatus !== 'function') {
+    row.classList.add('hidden');
+    return;
+  }
+  const status = api.getStatus();
+  row.classList.toggle('hidden', !status || !status.supported || Boolean(status.granted));
+}
+
+function triggerFileDownload(filename, mimeType, textContent) {
+  const blob = new Blob([textContent], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
 }
 
 function renderWeeklyConsistency(hist) {
@@ -380,6 +325,7 @@ function renderHome() {
   document.getElementById('toggleCoach').checked = Boolean(prefs.coachEnabled);
   applyFontScale();
   updateSoundButtons();
+  syncAndroidNotifRow();
   syncResumeCard('resumeCard', 'resumeTitle', 'resumeMeta');
   document.getElementById('templatePreview').textContent = TEMPLATE_MD;
 
@@ -418,11 +364,20 @@ function renderHome() {
       delBtn.className = 'plan-delete';
       delBtn.appendChild(createSvgIcon(['M18 6 6 18', 'm6 6 12 12'], 'icon sm'));
       delBtn.setAttribute('aria-label', `Remover atalho ${plan.name}`);
-      delBtn.addEventListener('click', () => {
-        if (confirm(`Remover o atalho "${plan.name}"? Seu histórico de cargas será mantido.`)) {
+      delBtn.addEventListener('click', async () => {
+        const res = await confirmDialog.confirm({
+          kicker: 'Atalho salvo',
+          title: `Remover "${plan.name}"?`,
+          message: 'Seu histórico de cargas e recordes será mantido normalmente.',
+          confirmLabel: 'Remover atalho',
+          confirmTone: 'danger',
+          cancelLabel: 'Cancelar'
+        });
+        if (res === 'confirm') {
           deletePlan(plan.id);
           if (currentPlan && currentPlan.id === plan.id) currentPlan = null;
           renderHome();
+          showToast('Atalho removido.');
         }
       });
 
@@ -437,7 +392,6 @@ function renderHome() {
   }
 
   refreshHomeHistorySection();
-
   showView('view-home');
 }
 
@@ -619,7 +573,7 @@ function renderPlan() {
         demoBtn.appendChild(svg);
         demoBtn.addEventListener('click', (ev) => {
           ev.stopPropagation();
-          openExerciseDemoSheet(ex);
+          demoSheet.open(ex);
         });
         li.appendChild(demoBtn);
       }
@@ -637,6 +591,17 @@ function renderPlan() {
 
 // --- Tela 2: Execução ---
 
+const inputKgEl = document.getElementById('inputKg');
+const inputRepsEl = document.getElementById('inputReps');
+
+const isoTimer = initIsoTimer({
+  getSoundEnabled: () => Boolean(prefs.soundEnabled),
+  onElapsedUpdate: (sec) => {
+    inputRepsEl.value = String(Math.max(1, sec));
+    syncLiveEvolution();
+  }
+});
+
 function startWorkout(day) {
   unlockAudio();
   currentDay = day;
@@ -646,6 +611,7 @@ function startWorkout(day) {
   workoutStartTime = Date.now();
   restEndAt = null;
   restTotalSeconds = 0;
+  isoTimer.stop();
   saveActiveSession();
   startWorkoutTimerLoop();
   requestWakeLock();
@@ -668,6 +634,7 @@ function resumeWorkout() {
   restTotalSeconds = session.restTotalSeconds || 0;
   restNextLabel = session.restNextLabel || 'Próxima série';
   restNextTarget = session.restNextTarget || '';
+  isoTimer.stop();
   startWorkoutTimerLoop();
   requestWakeLock();
   updateStepChips();
@@ -688,24 +655,22 @@ function resolveDefaultInputs(idx) {
   const ex = currentDay.exercises[idx];
   const doneSets = completedSetsMap[idx] || [];
   const setNum = doneSets.length + 1;
-
-  const inputKg = document.getElementById('inputKg');
-  const inputReps = document.getElementById('inputReps');
+  const timedSec = parseTimePrescriptionSeconds(ex.reps);
 
   if (doneSets.length > 0) {
     const prev = doneSets[doneSets.length - 1];
-    inputKg.value = String(prev.kg);
-    inputReps.value = String(prev.reps);
+    inputKgEl.value = String(prev.kg);
+    inputRepsEl.value = String(Math.max(1, prev.reps || timedSec || 1));
     return;
   }
 
   const last = getLastPerformance(ex.name, setNum);
   if (last) {
-    inputKg.value = String(last.kg);
-    inputReps.value = String(last.reps);
+    inputKgEl.value = String(last.kg);
+    inputRepsEl.value = String(Math.max(1, last.reps || timedSec || 1));
   } else {
-    inputKg.value = '0';
-    inputReps.value = String(parseTargetReps(ex.reps));
+    inputKgEl.value = '0';
+    inputRepsEl.value = String(timedSec || parseTargetReps(ex.reps));
   }
 }
 
@@ -719,16 +684,14 @@ function flashInputs(els) {
 
 function applyCoachSuggestion(suggestion) {
   if (!suggestion || !suggestion.actionable) return;
-  const inputKg = document.getElementById('inputKg');
-  const inputReps = document.getElementById('inputReps');
   if (suggestion.suggestedKg !== null && suggestion.suggestedKg !== undefined) {
-    inputKg.value = String(roundKg(suggestion.suggestedKg));
+    inputKgEl.value = String(roundKg(suggestion.suggestedKg));
   }
   if (suggestion.suggestedReps !== null && suggestion.suggestedReps !== undefined) {
-    inputReps.value = String(Math.max(1, Math.round(suggestion.suggestedReps)));
+    inputRepsEl.value = String(Math.max(1, Math.round(suggestion.suggestedReps)));
   }
   syncLiveEvolution();
-  flashInputs([inputKg, inputReps]);
+  flashInputs([inputKgEl, inputRepsEl]);
 }
 
 function formatTargetRepsLabel(repsStr) {
@@ -746,24 +709,12 @@ function formatTargetRepsLabel(repsStr) {
 function getCompactCoachCue(suggestion, last, kgStep) {
   if (!suggestion) return '';
   const stepText = formatPtNumber(Math.max(0.5, Number(kgStep) || 2.5));
-  if (suggestion.tone === 'up') {
-    return `subir +${stepText} kg`;
-  }
-  if (suggestion.tone === 'down') {
-    return `aliviar −${stepText} kg`;
-  }
-  if (suggestion.tone === 'reps') {
-    return '+1 rep';
-  }
-  if (last && suggestion.suggestedReps > last.reps) {
-    return '+1 rep';
-  }
-  if (/estagnad|plat[oô]|3 sess/i.test(suggestion.reason || '')) {
-    return 'consolidar';
-  }
-  if (/Complete todas/i.test(suggestion.reason || '')) {
-    return 'fechar séries';
-  }
+  if (suggestion.tone === 'up') return `subir +${stepText} kg`;
+  if (suggestion.tone === 'down') return `aliviar −${stepText} kg`;
+  if (suggestion.tone === 'reps') return '+1 rep';
+  if (last && suggestion.suggestedReps > last.reps) return '+1 rep';
+  if (/estagnad|plat[oô]|3 sess/i.test(suggestion.reason || '')) return 'consolidar';
+  if (/Complete todas/i.test(suggestion.reason || '')) return 'fechar séries';
   return 'manter';
 }
 
@@ -774,7 +725,6 @@ function renderCoachCard() {
   const evoTag = document.getElementById('liveEvolutionTag');
   if (!card || !lastPerfRow || !lastPerfEl || !currentDay) return;
 
-  // Garante que #liveEvolutionTag nunca seja removido por replaceChildren()
   if (evoTag && evoTag.parentNode !== lastPerfRow) {
     lastPerfRow.appendChild(evoTag);
   }
@@ -782,6 +732,8 @@ function renderCoachCard() {
   const ex = currentDay.exercises[exIndex];
   const doneSets = completedSetsMap[exIndex] || [];
   const last = currentLastPerf;
+  const timedSec = parseTimePrescriptionSeconds(ex.reps);
+  const unitSuffix = timedSec ? 's' : ' reps';
 
   const suggestion = prefs.coachEnabled
     ? getCoachSuggestion({
@@ -793,7 +745,6 @@ function renderCoachCard() {
     : null;
   currentCoachSuggestion = suggestion;
 
-  // Estado 2: Coach ativo com sugestão acionável (unifica última vez + meta)
   if (prefs.coachEnabled && suggestion && suggestion.actionable) {
     lastPerfRow.classList.add('hidden');
 
@@ -835,12 +786,12 @@ function renderCoachCard() {
       const shortDate = formatShortDate(last.date);
       refText = last.kg > 0
         ? `Última (${shortDate}): ${formatPtNumber(last.kg)} kg × ${last.reps}`
-        : `Última (${shortDate}): ${last.reps} reps`;
+        : `Última (${shortDate}): ${last.reps}${unitSuffix}`;
     } else if (doneSets.length > 0) {
       const prev = doneSets[doneSets.length - 1];
       refText = prev.kg > 0
         ? `Anterior hoje: ${formatPtNumber(prev.kg)} kg × ${prev.reps}`
-        : `Anterior hoje: ${prev.reps} reps`;
+        : `Anterior hoje: ${prev.reps}${unitSuffix}`;
     }
     const subText = [refText, cue].filter(Boolean).join(' · ');
     subRow.textContent = subText;
@@ -856,29 +807,26 @@ function renderCoachCard() {
     return;
   }
 
-  // Estados 1 e 3: apenas uma linha enxuta sem caixa do Coach
   card.replaceChildren();
   card.classList.add('hidden');
   lastPerfRow.classList.remove('hidden');
 
   if (last) {
-    // Estado 3: com histórico + Coach desligado (ou sem faixa numérica)
     const shortDate = formatShortDate(last.date);
     const kgText = formatPtNumber(last.kg);
     lastPerfEl.className = 'last-perf';
     lastPerfEl.textContent = last.kg > 0
       ? `Última (${shortDate}): ${kgText} kg × ${last.reps}`
-      : `Última (${shortDate}): ${last.reps} reps`;
+      : `Última (${shortDate}): ${last.reps}${unitSuffix}`;
     lastPerfEl.disabled = false;
-    lastPerfEl.title = 'Toque para copiar carga e repetições';
+    lastPerfEl.title = 'Toque para copiar carga e valor';
     lastPerfEl.setAttribute(
       'aria-label',
       last.kg > 0
-        ? `Última vez em ${last.date}: ${kgText} kg por ${last.reps} repetições. Toque para copiar.`
-        : `Última vez em ${last.date}: ${last.reps} repetições. Toque para copiar.`
+        ? `Última vez em ${last.date}: ${kgText} kg por ${last.reps}. Toque para copiar.`
+        : `Última vez em ${last.date}: ${last.reps}${unitSuffix}. Toque para copiar.`
     );
   } else {
-    // Estado 1: primeira vez (sem histórico)
     lastPerfEl.className = 'last-perf is-first';
     lastPerfEl.textContent = (prefs.coachEnabled && suggestion?.range?.max)
       ? `1ª vez · mire ${suggestion.range.max} reps (1–2 na reserva)`
@@ -893,8 +841,8 @@ function syncLiveEvolution() {
   const tag = document.getElementById('liveEvolutionTag');
   if (!tag) return;
   const ex = currentDay?.exercises?.[exIndex];
-  const kg = roundKg(parseDecimal(document.getElementById('inputKg').value));
-  const reps = Math.max(0, parseInt(String(document.getElementById('inputReps').value).replace(',', '.'), 10) || 0);
+  const kg = roundKg(parseDecimal(inputKgEl.value));
+  const reps = Math.max(0, parseInt(String(inputRepsEl.value).replace(',', '.'), 10) || 0);
 
   if (ex && !ex.isWarmup && reps > 0) {
     const pr = isNewExercisePR(getHistory(), ex.key || ex.name, kg, reps);
@@ -935,11 +883,27 @@ function triggerSetPillPulse(pillIdx) {
   pill.classList.add('just-done');
 }
 
+function renderPersonalNoteInWorkout(ex) {
+  const pill = document.getElementById('exercisePersonalNote');
+  const btn = document.getElementById('btnExerciseNote');
+  if (!pill || !btn || !ex) return;
+  const note = getExerciseNote(ex.key || ex.name);
+  btn.classList.toggle('has-note', Boolean(note));
+  if (note) {
+    pill.textContent = `Nota: ${note}`;
+    pill.classList.remove('hidden');
+  } else {
+    pill.textContent = '';
+    pill.classList.add('hidden');
+  }
+}
+
 function renderExercise({ animateSwitch = false, pulseSetIdx = -1 } = {}) {
   const ex = currentDay.exercises[exIndex];
   const doneSets = completedSetsMap[exIndex] || [];
   const setNum = doneSets.length + 1;
   const isComplete = doneSets.length >= ex.sets;
+  const timedSec = parseTimePrescriptionSeconds(ex.reps);
 
   const prog = getWorkoutProgress(currentDay.exercises, completedSetsMap);
   document.getElementById('progressFill').style.width = `${prog.pct}%`;
@@ -985,6 +949,16 @@ function renderExercise({ animateSwitch = false, pulseSetIdx = -1 } = {}) {
   noteEl.classList.toggle('is-failure', Boolean(ex.isFailure));
   noteEl.classList.toggle('hidden', !noteText);
 
+  renderPersonalNoteInWorkout(ex);
+  isoTimer.configure(timedSec);
+
+  const repsLabelEl = document.getElementById('inputRepsLabel');
+  if (repsLabelEl) {
+    repsLabelEl.textContent = timedSec ? 'Segundos' : 'Reps feitas';
+  }
+  inputRepsEl.setAttribute('aria-label', timedSec ? 'Segundos executados' : 'Repetições feitas');
+  inputRepsEl.placeholder = String(timedSec || 10);
+
   const pillsEl = document.getElementById('setPills');
   pillsEl.replaceChildren();
   const pillCount = Math.max(ex.sets, doneSets.length);
@@ -1003,7 +977,6 @@ function renderExercise({ animateSwitch = false, pulseSetIdx = -1 } = {}) {
     : (shownRest ? `Descanso ${shownRest}s` : 'Direto');
   document.getElementById('exerciseMetaLine').textContent = `Alvo ${formatTargetRepsLabel(ex.reps)} · ${restLabel}`;
 
-  // Contexto claro do próximo passo no superset
   const ssHintEl = document.getElementById('supersetHint');
   if (ex.supersetGroup && !isComplete) {
     const preview = getNextStep(currentDay.exercises, {
@@ -1040,9 +1013,19 @@ function renderExercise({ animateSwitch = false, pulseSetIdx = -1 } = {}) {
       chip.type = 'button';
       chip.className = 'session-set-chip';
       const kgText = formatPtNumber(s.kg);
-      chip.textContent = `S${i + 1} · ${kgText}kg×${s.reps}`;
-      chip.setAttribute('aria-label', `Editar série ${i + 1}: ${kgText} kg por ${s.reps} reps`);
-      chip.addEventListener('click', () => openEditSetSheet(exIndex, i));
+      chip.textContent = timedSec && s.kg === 0
+        ? `S${i + 1} · ${s.reps}s`
+        : `S${i + 1} · ${kgText}kg×${s.reps}`;
+      chip.setAttribute('aria-label', `Editar série ${i + 1}: ${kgText} kg por ${s.reps}`);
+      chip.addEventListener('click', () => {
+        editSetSheet.openWorkout({
+          exIdx: exIndex,
+          setIdx: i,
+          exName: ex.name,
+          kg: s.kg,
+          reps: s.reps
+        });
+      });
       sessionSetsEl.appendChild(chip);
     });
     sessionSetsEl.classList.remove('hidden');
@@ -1134,117 +1117,6 @@ function closeExerciseListSheet() {
   sheet.setAttribute('aria-hidden', 'true');
 }
 
-function openEditSetSheet(targetExIdx, targetSetIdx) {
-  if (!currentDay) return;
-  const ex = currentDay.exercises[targetExIdx];
-  const setData = completedSetsMap[targetExIdx]?.[targetSetIdx];
-  if (!ex || !setData) return;
-
-  editSetTarget = { exIdx: targetExIdx, setIdx: targetSetIdx };
-  document.getElementById('editSetKicker').textContent = ex.name;
-  document.getElementById('editSetTitle').textContent = `Corrigir série ${targetSetIdx + 1}`;
-  document.getElementById('editSetKg').value = String(setData.kg);
-  document.getElementById('editSetReps').value = String(setData.reps);
-
-  const sheet = document.getElementById('editSetSheet');
-  sheet.classList.add('open');
-  sheet.setAttribute('aria-hidden', 'false');
-}
-
-function closeEditSetSheet() {
-  const sheet = document.getElementById('editSetSheet');
-  sheet.classList.remove('open');
-  sheet.setAttribute('aria-hidden', 'true');
-  editSetTarget = null;
-}
-
-function saveEditedSet() {
-  if (!editSetTarget) return;
-  const list = completedSetsMap[editSetTarget.exIdx];
-  if (!Array.isArray(list) || !list[editSetTarget.setIdx]) {
-    closeEditSetSheet();
-    return;
-  }
-  const kg = roundKg(parseDecimal(document.getElementById('editSetKg').value));
-  const reps = Math.max(1, parseInt(String(document.getElementById('editSetReps').value).replace(',', '.'), 10) || 1);
-  list[editSetTarget.setIdx] = { kg, reps };
-  saveActiveSession();
-  closeEditSetSheet();
-  renderExercise();
-}
-
-function syncDemoUi() {
-  const viewport = document.getElementById('demoViewport');
-  const badge = document.getElementById('demoPhaseBadge');
-  const playBtn = document.getElementById('btnDemoTogglePlay');
-  const viewBtn = document.getElementById('btnDemoToggleView');
-
-  viewport.classList.toggle('full-sheet', demoShowFull);
-  viewport.classList.toggle('phase-contract', !demoShowFull && demoContractPhase);
-
-  if (demoShowFull) {
-    badge.textContent = 'Início · Contração';
-    badge.classList.remove('contract');
-  } else {
-    badge.textContent = demoContractPhase ? 'Contração' : 'Alongamento';
-    badge.classList.toggle('contract', demoContractPhase);
-  }
-
-  playBtn.disabled = demoShowFull;
-  playBtn.textContent = demoPlaying ? 'Pausar' : 'Animar';
-  viewBtn.textContent = demoShowFull ? 'Ver animada' : 'Ver lado a lado';
-}
-
-function startDemoLoop() {
-  clearInterval(demoTimer);
-  demoTimer = setInterval(() => {
-    if (!demoPlaying || demoShowFull) return;
-    demoContractPhase = !demoContractPhase;
-    syncDemoUi();
-  }, 1250);
-}
-
-function openExerciseDemoSheet(ex) {
-  const media = matchExerciseMedia(ex?.name);
-  if (!media) return;
-
-  document.getElementById('demoMuscles').textContent = media.muscles || 'Execução';
-  document.getElementById('demoTitle').textContent = ex.name;
-
-  const img = document.getElementById('demoSpriteImg');
-  img.src = media.src;
-  img.alt = `Demonstração: ${ex.name}`;
-
-  const noteEl = document.getElementById('demoNote');
-  if (ex.notes) {
-    noteEl.textContent = ex.notes;
-    noteEl.classList.remove('hidden');
-  } else {
-    noteEl.textContent = '';
-    noteEl.classList.add('hidden');
-  }
-
-  const reducedMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  demoShowFull = Boolean(reducedMotion);
-  demoPlaying = !reducedMotion;
-  demoContractPhase = false;
-
-  syncDemoUi();
-  startDemoLoop();
-
-  const sheet = document.getElementById('exerciseDemoSheet');
-  sheet.classList.add('open');
-  sheet.setAttribute('aria-hidden', 'false');
-}
-
-function closeExerciseDemoSheet() {
-  clearInterval(demoTimer);
-  demoTimer = null;
-  const sheet = document.getElementById('exerciseDemoSheet');
-  sheet.classList.remove('open');
-  sheet.setAttribute('aria-hidden', 'true');
-}
-
 // --- Timer de descanso por timestamp ---
 
 function syncRestOverlay() {
@@ -1259,7 +1131,7 @@ function syncRestOverlay() {
     closeRest(true);
     if (!window.__treinoShouldSuppressRestAlert?.(endedAt)) {
       if (navigator.vibrate) navigator.vibrate([250, 120, 250, 120, 400]);
-      playRestDoneBeep();
+      playRestDoneBeep({ enabled: Boolean(prefs.soundEnabled) });
     }
     return;
   }
@@ -1332,11 +1204,27 @@ function closeRest(clearSaved = true) {
 
 // --- Ações de treino ---
 
-function completeSet() {
+function computeActiveSessionTotals() {
+  let setsCount = 0;
+  let volume = 0;
+  currentDay.exercises.forEach((_, idx) => {
+    (completedSetsMap[idx] || []).forEach((s) => {
+      setsCount++;
+      volume += (Number(s.kg) || 0) * (Number(s.reps) || 0);
+    });
+  });
+  return { setsCount, volume: Math.round(volume) };
+}
+
+async function completeSet() {
   unlockAudio();
+  isoTimer.stop();
   const prevExIdx = exIndex;
-  const kg = roundKg(parseDecimal(document.getElementById('inputKg').value));
-  const reps = Math.max(0, parseInt(String(document.getElementById('inputReps').value).replace(',', '.'), 10) || 0);
+  const progBefore = getWorkoutProgress(currentDay.exercises, completedSetsMap);
+  const wasAllDoneBefore = progBefore.total > 0 && progBefore.done >= progBefore.total;
+
+  const kg = roundKg(parseDecimal(inputKgEl.value));
+  const reps = Math.max(1, parseInt(String(inputRepsEl.value).replace(',', '.'), 10) || 1);
 
   if (!completedSetsMap[exIndex]) completedSetsMap[exIndex] = [];
   completedSetsMap[exIndex].push({ kg, reps });
@@ -1345,7 +1233,31 @@ function completeSet() {
 
   const step = getNextStep(currentDay.exercises, completedSetsMap, exIndex);
   if (step.nextIdx === -1) {
-    finishWorkout();
+    restEndAt = null;
+    saveActiveSession();
+    renderExercise({ animateSwitch: false, pulseSetIdx: completedSetIdx });
+
+    if (wasAllDoneBefore) {
+      showToast('Série extra registrada! Toque em "Finalizar" quando terminar.', { tone: 'success' });
+      return;
+    }
+
+    const totals = computeActiveSessionTotals();
+    const choice = await confirmDialog.confirm({
+      kicker: 'Treino completo',
+      title: 'Todas as séries concluídas!',
+      message: `${totals.setsCount} séries registradas · ${totals.volume.toLocaleString('pt-BR')} kg de volume. Deseja salvar e encerrar agora?`,
+      confirmLabel: 'Salvar e encerrar treino',
+      confirmTone: 'success',
+      secondaryLabel: 'Continuar (fazer extra / corrigir)',
+      cancelLabel: 'Desfazer última série'
+    });
+
+    if (choice === 'confirm') {
+      await finishWorkout();
+    } else if (choice === 'cancel') {
+      undoLastSet();
+    }
     return;
   }
 
@@ -1370,11 +1282,11 @@ function completeSet() {
     if (coachNext && coachNext.actionable) {
       targetText = `Coach: ${coachNext.targetLabel} (${coachNext.badge})`;
     } else {
-      const nextKg = roundKg(parseDecimal(document.getElementById('inputKg').value));
-      const nextReps = Math.max(1, parseInt(String(document.getElementById('inputReps').value).replace(',', '.'), 10) || parseTargetReps(nextEx.reps));
+      const nextKg = roundKg(parseDecimal(inputKgEl.value));
+      const nextReps = Math.max(1, parseInt(String(inputRepsEl.value).replace(',', '.'), 10) || parseTargetReps(nextEx.reps));
       targetText = nextKg > 0
         ? `Sugerido: ${formatPtNumber(nextKg)} kg × ${nextReps} reps`
-        : `Alvo: ${nextEx.reps} reps`;
+        : `Alvo: ${nextEx.reps}`;
     }
     if (!switched) {
       pendingRestPulseExIdx = exIndex;
@@ -1419,33 +1331,37 @@ function computeSessionStats(entry) {
 }
 
 function renderSummary(entry, isHistorical = false, historyIndex = null) {
-  lastSummaryState = { entry, isHistorical, historyIndex };
-  const { totalSets, totalVolume } = computeSessionStats(entry);
-  const shortTitle = String(entry.dayTitle || 'Treino').split('(')[0].trim();
   const hist = getHistory();
-  const resolvedIdx = historyIndex !== null ? historyIndex : hist.length - 1;
+  const resolvedIdx = historyIndex !== null && historyIndex >= 0 && historyIndex < hist.length
+    ? historyIndex
+    : hist.length - 1;
+  const currentEntry = (resolvedIdx >= 0 && hist[resolvedIdx]) ? hist[resolvedIdx] : entry;
+
+  lastSummaryState = { entry: currentEntry, isHistorical, historyIndex: resolvedIdx };
+  const { totalSets, totalVolume } = computeSessionStats(currentEntry);
+  const shortTitle = String(currentEntry.dayTitle || 'Treino').split('(')[0].trim();
   const sessionPRs = computeSessionPRs(hist, resolvedIdx);
 
   document.getElementById('sumKicker').textContent = isHistorical
-    ? 'Histórico local'
-    : 'Sessão salva no perfil local';
+    ? 'Histórico local · toque numa série para corrigir'
+    : 'Sessão salva · toque numa série para corrigir';
   document.getElementById('sumTitle').textContent = shortTitle;
   document.getElementById('sumSubtitle').textContent =
-    `${entry.date} · ${(entry.entries || []).length} exercício(s) registrado(s)`;
+    `${currentEntry.date} · ${(currentEntry.entries || []).length} exercício(s) registrado(s)`;
 
-  document.getElementById('sumDuration').textContent = `${entry.durationMin || 1} min`;
+  document.getElementById('sumDuration').textContent = `${currentEntry.durationMin || 1} min`;
   document.getElementById('sumSets').textContent = String(totalSets);
   document.getElementById('sumVolume').textContent = `${Math.round(totalVolume).toLocaleString('pt-BR')} kg`;
 
   const listEl = document.getElementById('summaryExercisesList');
   listEl.replaceChildren();
 
-  (entry.entries || []).forEach((item) => {
+  (currentEntry.entries || []).forEach((item, entryIdx) => {
     const sets = item.sets || [];
     const exVol = sets.reduce((acc, s) => acc + (Number(s.kg) || 0) * (Number(s.reps) || 0), 0);
     const exKey = item.exerciseKey || normalizeKey(item.exercise);
     const pr = sessionPRs[exKey] || null;
-    const prev = getPreviousExerciseSets(item.exercise, historyIndex);
+    const prev = getPreviousExerciseSets(item.exercise, resolvedIdx);
     const evo = prev ? computeExerciseEvolution(sets, prev.sets) : null;
 
     const card = document.createElement('div');
@@ -1510,10 +1426,24 @@ function renderSummary(entry, isHistorical = false, historyIndex = null) {
 
     const chips = document.createElement('div');
     chips.className = 'summary-set-chips';
-    sets.forEach((s, idx) => {
-      const chip = document.createElement('span');
-      chip.className = 'summary-set-chip';
-      chip.textContent = `S${idx + 1} · ${s.kg}kg×${s.reps}`;
+    sets.forEach((s, setIdx) => {
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = 'summary-set-chip editable';
+      chip.textContent = `S${setIdx + 1} · ${formatPtNumber(s.kg)}kg×${s.reps}`;
+      chip.setAttribute('aria-label', `Corrigir série ${setIdx + 1} de ${item.exercise}`);
+      chip.title = 'Toque para corrigir esta série';
+      chip.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        editSetSheet.openHistory({
+          historyIndex: resolvedIdx,
+          entryIdx,
+          setIdx,
+          exName: item.exercise,
+          kg: s.kg,
+          reps: s.reps
+        });
+      });
       chips.appendChild(chip);
     });
 
@@ -1522,14 +1452,13 @@ function renderSummary(entry, isHistorical = false, historyIndex = null) {
     listEl.appendChild(card);
   });
 
-  // Seção "Coach · próximo treino" para a sessão mais recente
   const coachSec = document.getElementById('summaryCoachSection');
   const coachList = document.getElementById('summaryCoachList');
   if (coachSec && coachList) {
     coachList.replaceChildren();
     const isLatest = !isHistorical || resolvedIdx === hist.length - 1;
     const planItems = (prefs.coachEnabled && isLatest)
-      ? getNextWorkoutCoachPlan(entry, hist, {
+      ? getNextWorkoutCoachPlan(currentEntry, hist, {
         plans: loadSavedPlans(),
         kgStep: prefs.kgStep,
         includeWarmup: Boolean(prefs.includeWarmup)
@@ -1619,10 +1548,19 @@ function openHistorySheet() {
     delBtn.setAttribute('aria-label', `Excluir sessão de ${entry.date}`);
     delBtn.title = 'Excluir sessão';
     delBtn.appendChild(createSvgIcon(['M3 6h18', 'M8 6V4h8v2', 'M19 6l-1 14H6L5 6'], 'icon sm'));
-    delBtn.addEventListener('click', () => {
-      if (!confirm(`Excluir a sessão "${shortTitle}" de ${entry.date}?`)) return;
-      const remaining = deleteHistoryEntry(i);
+    delBtn.addEventListener('click', async () => {
+      const res = await confirmDialog.confirm({
+        kicker: 'Histórico',
+        title: 'Excluir esta sessão?',
+        message: `"${shortTitle}" em ${entry.date} será removida permanentemente.`,
+        confirmLabel: 'Excluir sessão',
+        confirmTone: 'danger',
+        cancelLabel: 'Cancelar'
+      });
+      if (res !== 'confirm') return;
+      const remaining = deleteHistoryEntryById(entry.id, i);
       refreshHomeHistorySection();
+      showToast('Sessão excluída.');
       if (remaining.length > 0) {
         openHistorySheet();
       } else {
@@ -1645,7 +1583,7 @@ function closeHistorySheet() {
   sheet.setAttribute('aria-hidden', 'true');
 }
 
-function finishWorkout() {
+async function finishWorkout() {
   let totalSets = 0;
   let totalVolume = 0;
   const entries = [];
@@ -1666,8 +1604,17 @@ function finishWorkout() {
   });
 
   if (totalSets === 0) {
-    if (confirm('Nenhuma série foi registrada ainda. Deseja sair sem salvar?')) {
+    const res = await confirmDialog.confirm({
+      kicker: 'Treino vazio',
+      title: 'Sair sem salvar?',
+      message: 'Nenhuma série foi registrada ainda.',
+      confirmLabel: 'Sair sem salvar',
+      confirmTone: 'danger',
+      cancelLabel: 'Continuar treinando'
+    });
+    if (res === 'confirm') {
       clearInterval(workoutTimerInterval);
+      isoTimer.stop();
       closeRest(false);
       releaseWakeLock();
       clearActiveSession();
@@ -1678,6 +1625,7 @@ function finishWorkout() {
   }
 
   clearInterval(workoutTimerInterval);
+  isoTimer.stop();
   closeRest(false);
   releaseWakeLock();
   clearActiveSession();
@@ -1694,37 +1642,64 @@ function finishWorkout() {
     entries
   };
 
-  saveHistoryEntry(sessionEntry);
-  renderSummary(sessionEntry, false, getHistory().length - 1);
+  const saved = saveHistoryEntry(sessionEntry);
+  renderSummary(saved.entry, false, saved.index);
 }
 
-// --- Backup JSON ---
+// --- Backup Completo JSON v2 & Exportação de Plano .md ---
 
-function exportHistoryJson() {
-  const data = JSON.stringify(getHistory(), null, 2);
-  const blob = new Blob([data], { type: 'application/json' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `treino-md-historico-${getLocalDateString()}.json`;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  URL.revokeObjectURL(url);
-  document.getElementById('backupStatus').textContent = 'Backup exportado.';
+function exportBackupJson() {
+  const payload = createFullBackupPayload();
+  const data = JSON.stringify(payload, null, 2);
+  triggerFileDownload(`treino-md-backup-${getLocalDateString()}.json`, 'application/json', data);
+  const statusEl = document.getElementById('backupStatus');
+  if (statusEl) {
+    statusEl.textContent = `Backup exportado (${payload.history.length} sessões, ${payload.plans.length} treinos).`;
+  }
+  showToast('Backup completo exportado!', { tone: 'success' });
 }
 
-function importHistoryJson(file) {
+function importBackupJson(file) {
   const status = document.getElementById('backupStatus');
   const reader = new FileReader();
-  reader.onload = () => {
+  reader.onload = async () => {
     try {
-      const parsed = validateHistoryImport(reader.result);
-      replaceHistory(parsed);
-      status.textContent = `${parsed.length} sessão(ões) importada(s).`;
+      const parsed = parseAndValidateBackup(reader.result);
+      const existingHistCount = getHistory().length;
+      const existingPlansCount = loadSavedPlans().length;
+      const plansText = parsed.plans ? ` e ${parsed.plans.length} treino(s)` : '';
+
+      let mode = 'replace';
+      if (existingHistCount > 0 || existingPlansCount > 0) {
+        const choice = await confirmDialog.confirm({
+          kicker: `Backup v${parsed.schemaVersion}`,
+          title: 'Como deseja importar?',
+          message: `O arquivo contém ${parsed.history.length} sessão(ões)${plansText}. Mesclar preserva seus treinos atuais sem duplicar; substituir apaga os dados atuais.`,
+          confirmLabel: 'Mesclar (recomendado)',
+          confirmTone: 'success',
+          secondaryLabel: 'Substituir tudo',
+          secondaryTone: 'danger',
+          cancelLabel: 'Cancelar'
+        });
+        if (choice === 'cancel') {
+          status.textContent = 'Importação cancelada.';
+          return;
+        }
+        mode = choice === 'secondary' ? 'replace' : 'merge';
+      }
+
+      const result = applyBackupImport(parsed, { mode });
+      Object.assign(prefs, loadPrefs());
+      const msg = mode === 'merge'
+        ? `Mesclado: +${result.addedSessions} sessão(ões) (${result.totalSessions} total) e +${result.addedPlans} treino(s).`
+        : `Backup restaurado: ${result.totalSessions} sessão(ões) e ${result.totalPlans} treino(s).`;
+      status.textContent = msg;
       renderHome();
+      showToast(msg, { tone: 'success', durationMs: 3600 });
     } catch (err) {
-      status.textContent = `Erro ao importar JSON: ${err.message}`;
+      const msg = `Erro ao importar backup: ${err.message}`;
+      status.textContent = msg;
+      showToast(msg, { tone: 'error' });
     }
   };
   reader.onerror = () => {
@@ -1733,77 +1708,106 @@ function importHistoryJson(file) {
   reader.readAsText(file);
 }
 
+function exportCurrentPlanMarkdown() {
+  if (!currentPlan || !currentPlan.md) return;
+  const slug = normalizeKey(currentPlan.name).replace(/\s+/g, '-') || 'treino';
+  triggerFileDownload(`${slug}.md`, 'text/markdown;charset=utf-8', currentPlan.md);
+  showToast(`Exportando "${slug}.md"...`, { tone: 'success' });
+}
+
+// --- Controladores de Sheets e Views ---
+
+const editSetSheet = initEditSetSheet({
+  getPrefs: () => prefs,
+  onSaveWorkoutSet: ({ exIdx, setIdx, kg, reps }) => {
+    const list = completedSetsMap[exIdx];
+    if (!Array.isArray(list) || !list[setIdx]) return;
+    list[setIdx] = { kg, reps };
+    saveActiveSession();
+    renderExercise();
+    showToast('Série corrigida.', { tone: 'success' });
+  },
+  onSaveHistorySet: ({ historyIndex, entryIdx, setIdx, kg, reps }) => {
+    const updated = updateHistorySet(historyIndex, entryIdx, setIdx, { kg, reps });
+    if (!updated) return;
+    refreshHomeHistorySection();
+    if (lastSummaryState) {
+      renderSummary(updated.session, lastSummaryState.isHistorical, updated.historyIndex);
+    }
+    showToast('Série atualizada no histórico.', { tone: 'success' });
+  }
+});
+
+const exerciseNoteSheet = initExerciseNoteSheet({
+  getNote: getExerciseNote,
+  saveNote: saveExerciseNote,
+  onUpdated: () => {
+    if (currentDay && !document.getElementById('view-workout').classList.contains('hidden')) {
+      renderPersonalNoteInWorkout(currentDay.exercises[exIndex]);
+    }
+    showToast('Nota salva.', { tone: 'success' });
+  }
+});
+
+const renameExerciseSheet = initRenameExerciseSheet({
+  getPlans: loadSavedPlans,
+  getIncludeWarmup: () => Boolean(prefs.includeWarmup),
+  mergeExercise: mergeExerciseKeyInHistory,
+  onMerged: ({ targetKey, targetName, result }) => {
+    refreshHomeHistorySection();
+    progressController.refreshDetail({ exerciseKey: targetKey, exerciseName: targetName });
+    showToast(
+      `Atualizado em ${result.updatedSessions} sessão(ões) (${result.updatedEntries} registro(s)).`,
+      { tone: 'success', durationMs: 3400 }
+    );
+  }
+});
+
+const tempoController = initTempoSheet({
+  getPrefs: () => prefs,
+  onPrefsChange: (patch) => {
+    Object.assign(prefs, patch);
+    savePrefs(prefs);
+  },
+  hasActiveSession: () => Boolean(loadActiveSession()),
+  onStartWorkout: (adaptedDay) => startWorkout(adaptedDay),
+  confirmDialog: (opts) => confirmDialog.confirm(opts)
+});
+
+const progressController = initProgressView({
+  getHistory,
+  getPlans: loadSavedPlans,
+  getPrefs: () => prefs,
+  getExerciseNote,
+  onReturnToOrigin: (origin) => {
+    if (origin === 'workout' && currentDay) {
+      showView('view-workout');
+      renderCoachCard();
+      syncLiveEvolution();
+      updateTempoBanner();
+      return;
+    }
+    if (origin === 'summary' && lastSummaryState) {
+      renderSummary(lastSummaryState.entry, lastSummaryState.isHistorical, lastSummaryState.historyIndex);
+      return;
+    }
+    renderHome();
+  },
+  onApplyCoachToWorkout: (suggestion) => {
+    showView('view-workout');
+    applyCoachSuggestion(suggestion);
+    renderCoachCard();
+  },
+  onRequestRenameExercise: ({ exerciseKey, exerciseName }) => {
+    renameExerciseSheet.open({ exerciseKey, exerciseName });
+  }
+});
+
 // --- Eventos ---
 
 document.getElementById('btnCompleteSet').addEventListener('click', completeSet);
 document.getElementById('btnUndoSet').addEventListener('click', undoLastSet);
 document.getElementById('btnUndoDuringRest').addEventListener('click', undoLastSet);
-
-function bindRepeatableButton(btn, onStep) {
-  let delayTimer = null;
-  let repeatTimer = null;
-  let didPointerDown = false;
-
-  const stop = () => {
-    clearTimeout(delayTimer);
-    clearInterval(repeatTimer);
-    delayTimer = null;
-    repeatTimer = null;
-  };
-
-  btn.addEventListener('pointerdown', (e) => {
-    if (e.button !== 0) return;
-    didPointerDown = true;
-    onStep();
-    stop();
-    delayTimer = setTimeout(() => {
-      repeatTimer = setInterval(onStep, 90);
-    }, 360);
-  });
-
-  ['pointerup', 'pointercancel', 'pointerleave', 'blur'].forEach((evt) => {
-    btn.addEventListener(evt, stop);
-  });
-
-  btn.addEventListener('click', () => {
-    if (didPointerDown) {
-      didPointerDown = false;
-      return;
-    }
-    onStep();
-  });
-}
-
-function bindFastNumericInput(inputEl, { onEnter, onBlurFormat, onInputChange } = {}) {
-  inputEl.addEventListener('focus', () => {
-    setTimeout(() => {
-      try { inputEl.select(); } catch {}
-    }, 0);
-  });
-
-  inputEl.addEventListener('mouseup', (e) => {
-    if (document.activeElement === inputEl) e.preventDefault();
-  });
-
-  inputEl.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' && onEnter) {
-      e.preventDefault();
-      onEnter();
-    }
-  });
-
-  inputEl.addEventListener('blur', () => {
-    if (onBlurFormat) onBlurFormat();
-    if (onInputChange) onInputChange();
-  });
-
-  if (onInputChange) {
-    inputEl.addEventListener('input', onInputChange);
-  }
-}
-
-const inputKgEl = document.getElementById('inputKg');
-const inputRepsEl = document.getElementById('inputReps');
 
 bindRepeatableButton(document.getElementById('btnKgMinus'), () => {
   inputKgEl.value = String(roundKg(parseDecimal(inputKgEl.value) - prefs.kgStep));
@@ -1840,7 +1844,7 @@ bindFastNumericInput(inputRepsEl, {
 document.getElementById('lastPerformance').addEventListener('click', () => {
   if (!currentLastPerf) return;
   inputKgEl.value = String(currentLastPerf.kg);
-  inputRepsEl.value = String(currentLastPerf.reps);
+  inputRepsEl.value = String(Math.max(1, currentLastPerf.reps || 1));
   syncLiveEvolution();
   flashInputs([inputKgEl, inputRepsEl]);
 });
@@ -1868,65 +1872,18 @@ document.getElementById('btnExerciseProgress').addEventListener('click', () => {
   });
 });
 
-const editKgEl = document.getElementById('editSetKg');
-const editRepsEl = document.getElementById('editSetReps');
+function openCurrentExerciseNote() {
+  if (!currentDay) return;
+  const ex = currentDay.exercises[exIndex];
+  exerciseNoteSheet.open({ key: ex.key || normalizeKey(ex.name), name: ex.name });
+}
 
-bindRepeatableButton(document.getElementById('btnEditKgMinus'), () => {
-  editKgEl.value = String(roundKg(parseDecimal(editKgEl.value) - prefs.kgStep));
-});
-bindRepeatableButton(document.getElementById('btnEditKgPlus'), () => {
-  editKgEl.value = String(roundKg(parseDecimal(editKgEl.value) + prefs.kgStep));
-});
-bindRepeatableButton(document.getElementById('btnEditRepsMinus'), () => {
-  const val = parseInt(String(editRepsEl.value).replace(',', '.'), 10) || 1;
-  editRepsEl.value = String(Math.max(1, val - 1));
-});
-bindRepeatableButton(document.getElementById('btnEditRepsPlus'), () => {
-  const val = parseInt(String(editRepsEl.value).replace(',', '.'), 10) || 0;
-  editRepsEl.value = String(val + 1);
-});
-
-bindFastNumericInput(editKgEl, {
-  onEnter: () => editRepsEl.focus(),
-  onBlurFormat: () => { editKgEl.value = String(roundKg(parseDecimal(editKgEl.value))); }
-});
-bindFastNumericInput(editRepsEl, {
-  onEnter: () => saveEditedSet(),
-  onBlurFormat: () => {
-    editRepsEl.value = String(Math.max(1, parseInt(String(editRepsEl.value).replace(',', '.'), 10) || 1));
-  }
-});
-
-document.getElementById('btnCloseEditSet').addEventListener('click', closeEditSetSheet);
-document.getElementById('btnSaveEditSet').addEventListener('click', saveEditedSet);
-document.getElementById('editSetSheet').addEventListener('click', (e) => {
-  if (e.target.id === 'editSetSheet') closeEditSetSheet();
-});
+document.getElementById('btnExerciseNote').addEventListener('click', openCurrentExerciseNote);
+document.getElementById('exercisePersonalNote').addEventListener('click', openCurrentExerciseNote);
 
 document.getElementById('btnExerciseDemo').addEventListener('click', () => {
   if (!currentDay) return;
-  openExerciseDemoSheet(currentDay.exercises[exIndex]);
-});
-document.getElementById('btnCloseExerciseDemo').addEventListener('click', closeExerciseDemoSheet);
-document.getElementById('exerciseDemoSheet').addEventListener('click', (e) => {
-  if (e.target.id === 'exerciseDemoSheet') closeExerciseDemoSheet();
-});
-document.getElementById('btnDemoTogglePlay').addEventListener('click', () => {
-  if (demoShowFull) return;
-  demoPlaying = !demoPlaying;
-  if (!demoPlaying) demoContractPhase = true;
-  syncDemoUi();
-});
-document.getElementById('btnDemoToggleView').addEventListener('click', () => {
-  demoShowFull = !demoShowFull;
-  if (demoShowFull) {
-    demoPlaying = false;
-  } else {
-    const reducedMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    demoPlaying = !reducedMotion;
-    demoContractPhase = false;
-  }
-  syncDemoUi();
+  demoSheet.open(currentDay.exercises[exIndex]);
 });
 
 document.getElementById('btnStepCycle').addEventListener('click', () => {
@@ -1979,23 +1936,40 @@ document.getElementById('btnSkipEx').addEventListener('click', () => {
   }
 });
 
-document.getElementById('btnFinishEarly').addEventListener('click', () => {
+document.getElementById('btnFinishEarly').addEventListener('click', async () => {
   const prog = getWorkoutProgress(currentDay.exercises, completedSetsMap);
   if (prog.done === 0) {
-    finishWorkout();
+    await finishWorkout();
     return;
   }
-  if (confirm(`Finalizar treino agora com ${prog.done}/${prog.total} séries?`)) {
-    finishWorkout();
+  const res = await confirmDialog.confirm({
+    kicker: 'Encerrar sessão',
+    title: 'Finalizar treino agora?',
+    message: `Você registrou ${prog.done}/${prog.total} séries planejadas. Tudo o que foi feito será salvo no histórico.`,
+    confirmLabel: 'Finalizar e salvar',
+    confirmTone: 'success',
+    cancelLabel: 'Continuar treinando'
+  });
+  if (res === 'confirm') {
+    await finishWorkout();
   }
 });
 
-document.getElementById('btnExitWorkout').addEventListener('click', () => {
+document.getElementById('btnExitWorkout').addEventListener('click', async () => {
   const prog = getWorkoutProgress(currentDay.exercises, completedSetsMap);
   const goBack = () => (currentPlan ? renderPlan() : renderHome());
   if (prog.done === 0) {
-    if (confirm('Sair deste treino?')) {
+    const res = await confirmDialog.confirm({
+      kicker: 'Treino atual',
+      title: 'Sair deste treino?',
+      message: 'Nenhuma série foi registrada ainda.',
+      confirmLabel: 'Sair',
+      confirmTone: 'danger',
+      cancelLabel: 'Ficar'
+    });
+    if (res === 'confirm') {
       clearInterval(workoutTimerInterval);
+      isoTimer.stop();
       closeRest(false);
       releaseWakeLock();
       clearActiveSession();
@@ -2003,8 +1977,16 @@ document.getElementById('btnExitWorkout').addEventListener('click', () => {
     }
     return;
   }
-  if (confirm('Sair agora? Seu treino ficará salvo para continuar depois.')) {
+  const res = await confirmDialog.confirm({
+    kicker: 'Pausar treino',
+    title: 'Sair e continuar depois?',
+    message: 'Seu progresso fica salvo automaticamente para retomar de onde parou.',
+    confirmLabel: 'Sair e salvar progresso',
+    cancelLabel: 'Voltar ao treino'
+  });
+  if (res === 'confirm') {
     clearInterval(workoutTimerInterval);
+    isoTimer.stop();
     closeRest(false);
     releaseWakeLock();
     saveActiveSession();
@@ -2012,9 +1994,18 @@ document.getElementById('btnExitWorkout').addEventListener('click', () => {
   }
 });
 
-function discardActiveSession() {
-  if (confirm('Descartar o treino em andamento sem salvar?')) {
+async function discardActiveSession() {
+  const res = await confirmDialog.confirm({
+    kicker: 'Treino em andamento',
+    title: 'Descartar sessão sem salvar?',
+    message: 'As séries feitas neste treino em aberto serão perdidas.',
+    confirmLabel: 'Descartar',
+    confirmTone: 'danger',
+    cancelLabel: 'Cancelar'
+  });
+  if (res === 'confirm') {
     clearActiveSession();
+    showToast('Sessão em andamento descartada.');
     if (!document.getElementById('view-plan').classList.contains('hidden')) {
       renderPlan();
     } else {
@@ -2028,10 +2019,11 @@ document.getElementById('btnDiscardSession').addEventListener('click', discardAc
 document.getElementById('btnPlanResumeWorkout').addEventListener('click', resumeWorkout);
 document.getElementById('btnPlanDiscardSession').addEventListener('click', discardActiveSession);
 document.getElementById('btnBackHome').addEventListener('click', renderHome);
+document.getElementById('btnExportPlan').addEventListener('click', exportCurrentPlanMarkdown);
 document.getElementById('btnEditPlan').addEventListener('click', () => {
   const planToEdit = currentPlan;
   renderHome();
-  openPasteArea(planToEdit ? planToEdit.name : '', planToEdit ? planToEdit.md : '');
+  openPasteArea(planToEdit ? planToEdit.name : '', planToEdit ? planToEdit.md : '', planToEdit ? planToEdit.id : null);
 });
 
 document.getElementById('btnSoundQuick').addEventListener('click', () => {
@@ -2039,7 +2031,7 @@ document.getElementById('btnSoundQuick').addEventListener('click', () => {
   prefs.soundEnabled = !prefs.soundEnabled;
   savePrefs(prefs);
   updateSoundButtons();
-  if (prefs.soundEnabled) playRestDoneBeep(true);
+  if (prefs.soundEnabled) playRestDoneBeep({ enabled: true, force: true });
 });
 
 document.getElementById('toggleSound').addEventListener('change', (e) => {
@@ -2047,12 +2039,16 @@ document.getElementById('toggleSound').addEventListener('change', (e) => {
   prefs.soundEnabled = e.target.checked;
   savePrefs(prefs);
   updateSoundButtons();
-  if (prefs.soundEnabled) playRestDoneBeep(true);
+  if (prefs.soundEnabled) playRestDoneBeep({ enabled: true, force: true });
 });
 
 document.getElementById('btnTestSound').addEventListener('click', () => {
   unlockAudio();
-  playRestDoneBeep(true);
+  playRestDoneBeep({ enabled: true, force: true });
+});
+
+document.getElementById('btnEnableAndroidNotif')?.addEventListener('click', () => {
+  window.__treinoAndroidNotifications?.requestPermission?.();
 });
 
 document.getElementById('toggleWarmup').addEventListener('change', (e) => {
@@ -2076,10 +2072,10 @@ document.getElementById('toggleLargeText').addEventListener('change', (e) => {
   applyFontScale();
 });
 
-document.getElementById('btnExportHistory').addEventListener('click', exportHistoryJson);
+document.getElementById('btnExportHistory').addEventListener('click', exportBackupJson);
 document.getElementById('historyFileInput').addEventListener('change', (e) => {
   const file = e.target.files[0];
-  if (file) importHistoryJson(file);
+  if (file) importBackupJson(file);
   e.target.value = '';
 });
 
@@ -2125,48 +2121,27 @@ document.getElementById('historySheet').addEventListener('click', (e) => {
   if (e.target.id === 'historySheet') closeHistorySheet();
 });
 
-const tempoController = initTempoSheet({
-  getPrefs: () => prefs,
-  onPrefsChange: (patch) => {
-    Object.assign(prefs, patch);
-    savePrefs(prefs);
-  },
-  hasActiveSession: () => Boolean(loadActiveSession()),
-  onStartWorkout: (adaptedDay) => startWorkout(adaptedDay)
-});
-
-const progressController = initProgressView({
-  getHistory,
-  getPlans: loadSavedPlans,
-  getPrefs: () => prefs,
-  onReturnToOrigin: (origin) => {
-    if (origin === 'workout' && currentDay) {
-      showView('view-workout');
-      renderCoachCard();
-      syncLiveEvolution();
-      updateTempoBanner();
-      return;
-    }
-    if (origin === 'summary' && lastSummaryState) {
-      renderSummary(lastSummaryState.entry, lastSummaryState.isHistorical, lastSummaryState.historyIndex);
-      return;
-    }
-    renderHome();
-  },
-  onApplyCoachToWorkout: (suggestion) => {
-    showView('view-workout');
-    applyCoachSuggestion(suggestion);
-    renderCoachCard();
-  }
-});
+// --- Navegação Voltar / Bridge Android ---
 
 function handleBackAction({ fromKey = false } = {}) {
-  if (document.getElementById('exerciseDemoSheet').classList.contains('open')) {
-    closeExerciseDemoSheet();
+  if (confirmDialog.isOpen()) {
+    confirmDialog.close();
     return true;
   }
-  if (document.getElementById('editSetSheet').classList.contains('open')) {
-    closeEditSetSheet();
+  if (renameExerciseSheet.isOpen()) {
+    renameExerciseSheet.close();
+    return true;
+  }
+  if (exerciseNoteSheet.isOpen()) {
+    exerciseNoteSheet.close();
+    return true;
+  }
+  if (demoSheet.isOpen()) {
+    demoSheet.close();
+    return true;
+  }
+  if (editSetSheet.isOpen()) {
+    editSetSheet.close();
     return true;
   }
   if (tempoController.isOpen()) {
@@ -2209,6 +2184,7 @@ function handleBackAction({ fromKey = false } = {}) {
   const pasteArea = document.getElementById('pasteArea');
   if (homeVisible && pasteArea && !pasteArea.classList.contains('hidden')) {
     pasteArea.classList.add('hidden');
+    editingPlanId = null;
     return true;
   }
   const openDetails = document.querySelector('.view:not(.hidden) details[open]');
@@ -2237,6 +2213,7 @@ window.__treinoApp = {
     return false;
   },
   syncAfterResume() {
+    syncAndroidNotifRow();
     const inWorkout = !document.getElementById('view-workout').classList.contains('hidden');
     if (inWorkout) {
       requestWakeLock();
@@ -2246,14 +2223,14 @@ window.__treinoApp = {
   },
   importMarkdown(filename, content) {
     const text = String(content || '');
-    const cleanName = String(filename || '').trim().replace(/\.(md|markdown|txt)$/i, '').trim();
+    const cleanName = stripMarkdownExtension(filename);
     const inWorkout = !document.getElementById('view-workout').classList.contains('hidden');
     const testDays = parseMarkdown(text, { includeWarmup: prefs.includeWarmup });
     if (!testDays.length) {
       const errorMsg = 'O conteúdo importado não contém nenhuma tabela de treino válida.';
       if (!inWorkout) {
         renderHome();
-        openPasteArea(cleanName || 'Treino importado', text);
+        openPasteArea(cleanName || 'Treino importado', text, null);
         setInlineError('pasteError', errorMsg);
       }
       return { ok: false, error: errorMsg };
@@ -2264,7 +2241,9 @@ window.__treinoApp = {
       setInlineError('homeError', '');
       setInlineError('pasteError', '');
       document.getElementById('pasteArea').classList.add('hidden');
+      editingPlanId = null;
       openPlan(saved);
+      showToast(`Treino "${saved.name}" importado!`, { tone: 'success' });
     }
     return { ok: true, planName: saved.name, inWorkout };
   },
@@ -2281,7 +2260,10 @@ document.addEventListener('keydown', (e) => {
   handleBackAction({ fromKey: true });
 });
 
-function openPasteArea(defaultName = '', defaultMd = '') {
+// --- Importar / Colar / Editar Markdown ---
+
+function openPasteArea(defaultName = '', defaultMd = '', editId = null) {
+  editingPlanId = editId;
   setInlineError('pasteError', '');
   document.getElementById('mdNameInput').value = defaultName;
   document.getElementById('mdTextarea').value = defaultMd;
@@ -2291,55 +2273,89 @@ function openPasteArea(defaultName = '', defaultMd = '') {
 document.getElementById('btnPasteToggle').addEventListener('click', () => {
   const area = document.getElementById('pasteArea');
   if (area.classList.contains('hidden')) {
-    openPasteArea();
+    openPasteArea('', '', null);
   } else {
     area.classList.add('hidden');
+    editingPlanId = null;
   }
 });
-document.getElementById('btnEmptyPaste').addEventListener('click', () => openPasteArea());
+document.getElementById('btnEmptyPaste').addEventListener('click', () => openPasteArea('', '', null));
 document.getElementById('btnLoadExample').addEventListener('click', () => {
   const saved = savePlan('Treino Exemplo (PPL + Upper)', DEFAULT_MD);
   setInlineError('homeError', '');
   document.getElementById('pasteArea').classList.add('hidden');
+  editingPlanId = null;
   openPlan(saved);
 });
 document.getElementById('btnCancelPaste').addEventListener('click', () => {
   document.getElementById('pasteArea').classList.add('hidden');
+  editingPlanId = null;
 });
 document.getElementById('btnRestoreDefault').addEventListener('click', () => {
   document.getElementById('mdNameInput').value = 'Treino Exemplo (PPL + Upper)';
   document.getElementById('mdTextarea').value = DEFAULT_MD;
   setInlineError('pasteError', '');
 });
-document.getElementById('btnSaveMd').addEventListener('click', () => {
+document.getElementById('btnSaveMd').addEventListener('click', async () => {
   const text = document.getElementById('mdTextarea').value;
   const testDays = parseMarkdown(text, { includeWarmup: prefs.includeWarmup });
   if (!testDays.length) {
     setInlineError('pasteError', 'Nenhuma tabela de treino válida encontrada. Use títulos (### ...) seguidos de tabela Markdown.');
     return;
   }
-  const name = document.getElementById('mdNameInput').value.trim() || testDays[0].title.split(':')[0].trim() || 'Treino colado';
-  const saved = savePlan(name, text);
+  const name = stripMarkdownExtension(document.getElementById('mdNameInput').value)
+    || testDays[0].title.split(':')[0].trim()
+    || 'Treino colado';
+
+  const collision = findPlanByName(name, editingPlanId);
+  if (collision) {
+    const res = await confirmDialog.confirm({
+      kicker: 'Atalho existente',
+      title: `Substituir "${collision.name}"?`,
+      message: 'Já existe um treino salvo com esse nome. Deseja atualizar o conteúdo dele?',
+      confirmLabel: 'Substituir treino',
+      cancelLabel: 'Voltar e renomear'
+    });
+    if (res !== 'confirm') return;
+  }
+
+  const saved = savePlan(name, text, { editingPlanId });
+  editingPlanId = null;
   setInlineError('pasteError', '');
   document.getElementById('pasteArea').classList.add('hidden');
   openPlan(saved);
+  showToast(`Treino "${saved.name}" salvo!`, { tone: 'success' });
 });
 
 function handleMarkdownFileChange(e) {
   const file = e.target.files[0];
   if (file) {
     const reader = new FileReader();
-    reader.onload = () => {
+    reader.onload = async () => {
       const text = String(reader.result || '');
       const testDays = parseMarkdown(text, { includeWarmup: prefs.includeWarmup });
       if (!testDays.length) {
         setInlineError('homeError', `O arquivo "${file.name}" não contém nenhuma tabela de treino válida.`);
         return;
       }
-      const saved = savePlan(file.name, text);
+      const cleanName = stripMarkdownExtension(file.name) || testDays[0].title.split(':')[0].trim() || 'Treino';
+      const existing = findPlanByName(cleanName);
+      if (existing) {
+        const res = await confirmDialog.confirm({
+          kicker: 'Atalho existente',
+          title: `Atualizar "${existing.name}"?`,
+          message: 'Já existe um treino salvo com esse nome. Deseja substituir pelo novo arquivo?',
+          confirmLabel: 'Atualizar treino',
+          cancelLabel: 'Cancelar'
+        });
+        if (res !== 'confirm') return;
+      }
+      const saved = savePlan(cleanName, text);
+      editingPlanId = null;
       setInlineError('homeError', '');
       document.getElementById('pasteArea').classList.add('hidden');
       openPlan(saved);
+      showToast(`Treino "${saved.name}" importado!`, { tone: 'success' });
     };
     reader.onerror = () => {
       setInlineError('homeError', `Não foi possível ler o arquivo "${file.name}".`);
@@ -2351,6 +2367,8 @@ function handleMarkdownFileChange(e) {
 
 document.getElementById('fileInput').addEventListener('change', handleMarkdownFileChange);
 document.getElementById('emptyFileInput').addEventListener('change', handleMarkdownFileChange);
+
+// --- Service Worker & Visibilidade ---
 
 function showUpdateBanner(worker) {
   pendingServiceWorker = worker;
@@ -2370,6 +2388,7 @@ document.getElementById('btnDismissUpdate').addEventListener('click', () => {
 
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') {
+    syncAndroidNotifRow();
     const inWorkout = !document.getElementById('view-workout').classList.contains('hidden');
     if (inWorkout) {
       requestWakeLock();
@@ -2381,7 +2400,6 @@ document.addEventListener('visibilitychange', () => {
   }
 });
 
-// Registro do Service Worker para uso offline / PWA
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.addEventListener('controllerchange', () => {
     if (swReloading) return;

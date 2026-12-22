@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 
 import {
   DEFAULT_MD,
@@ -7,11 +8,37 @@ import {
   normalizeKey,
   parseSingleDuration,
   parseRestSeconds,
+  parseTimePrescriptionSeconds,
   isSeparatorRow,
   splitTableRow,
   mapHeaderColumns,
   parseMarkdown
 } from './parser.js';
+
+import {
+  EXERCISE_MEDIA_CATALOG,
+  matchExerciseMedia
+} from './media.js';
+
+import {
+  applyBackupImport,
+  createFullBackupPayload,
+  deleteHistoryEntryById,
+  findPlanByName,
+  getExerciseNote,
+  getHistory,
+  loadPrefs,
+  loadSavedPlans,
+  mergeExerciseKeyInHistory,
+  parseAndValidateBackup,
+  saveExerciseNote,
+  saveHistoryEntry,
+  savePlan,
+  savePrefs,
+  setStorageErrorHandler,
+  stripMarkdownExtension,
+  updateHistorySet
+} from './storage.js';
 
 import {
   getGroupIndices,
@@ -578,4 +605,196 @@ test('buildWeeklyVolumeSeries e computeStreakStats toleram semana atual sem trei
   // Referência duas semanas depois (2026-01-28) -> sequência zera
   const later = new Date(2026, 0, 28, 12, 0, 0);
   assert.equal(computeStreakStats(history, later).currentStreakWeeks, 0);
+});
+
+// --- parseTimePrescriptionSeconds ---
+
+test('parseTimePrescriptionSeconds reconhece prescrições por tempo e ignora repetições', () => {
+  assert.equal(parseTimePrescriptionSeconds('45s'), 45);
+  assert.equal(parseTimePrescriptionSeconds('30–45s'), 30);
+  assert.equal(parseTimePrescriptionSeconds('1 min'), 60);
+  assert.equal(parseTimePrescriptionSeconds('1:30'), 90);
+  assert.equal(parseTimePrescriptionSeconds('30s/lado'), 30);
+  assert.equal(parseTimePrescriptionSeconds('8–12'), null);
+  assert.equal(parseTimePrescriptionSeconds('10-12/lado'), null);
+  assert.equal(parseTimePrescriptionSeconds('15'), null);
+  assert.equal(parseTimePrescriptionSeconds('AMRAP'), null);
+  assert.equal(parseTimePrescriptionSeconds('—'), null);
+});
+
+// --- storage.js ---
+
+function createMockLocalStorage({ throwOnSet = false } = {}) {
+  const store = new Map();
+  return {
+    getItem: (k) => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => {
+      if (throwOnSet) {
+        const err = new Error('Quota exceeded');
+        err.name = 'QuotaExceededError';
+        throw err;
+      }
+      store.set(String(k), String(v));
+    },
+    removeItem: (k) => store.delete(k),
+    clear: () => store.clear()
+  };
+}
+
+test('storage.js: planos (renomear sem duplicar, limpar extensão .md e detectar colisão)', () => {
+  globalThis.localStorage = createMockLocalStorage();
+
+  assert.equal(stripMarkdownExtension('Treino PPL.md'), 'Treino PPL');
+  assert.equal(stripMarkdownExtension('ficha.TXT'), 'ficha');
+
+  const p1 = savePlan('Treino A.md', DEFAULT_MD);
+  assert.equal(p1.name, 'Treino A');
+  assert.equal(loadSavedPlans().length, 1);
+  assert.ok(findPlanByName('Treino A'));
+  assert.equal(findPlanByName('Treino A', p1.id), null);
+
+  // Renomear em edição substitui sem criar duplicata
+  const renamed = savePlan('Treino Push Pull', DEFAULT_MD, { editingPlanId: p1.id });
+  assert.equal(renamed.name, 'Treino Push Pull');
+  assert.equal(loadSavedPlans().length, 1);
+  assert.equal(loadSavedPlans()[0].id, renamed.id);
+});
+
+test('storage.js: histórico com ID, edição pós-treino, notas pessoais e unificação de exercício', () => {
+  globalThis.localStorage = createMockLocalStorage();
+
+  const saved = saveHistoryEntry({
+    date: '2026-02-01',
+    dayId: 'dia-1',
+    dayTitle: 'Dia 1: Push',
+    durationMin: 45,
+    totalSets: 2,
+    totalVolume: 1200,
+    entries: [
+      {
+        exercise: 'Supino reto na máquina ou barra',
+        exerciseKey: 'supino reto na maquina ou barra',
+        sets: [{ kg: 60, reps: 10 }, { kg: 60, reps: 10 }]
+      }
+    ]
+  });
+  assert.equal(saved.ok, true);
+  assert.ok(saved.entry.id);
+
+  // Editar 2ª série pós-treino recalcula volume automaticamente
+  const updated = updateHistorySet(0, 0, 1, { kg: 65, reps: 10 });
+  assert.equal(updated.session.totalVolume, 1250);
+  assert.equal(getHistory()[0].entries[0].sets[1].kg, 65);
+
+  // Nota pessoal salva e migrada ao renomear/unificar exercício
+  saveExerciseNote('Supino reto na máquina ou barra', 'Banco furo 4');
+  assert.equal(getExerciseNote('Supino reto na máquina ou barra'), 'Banco furo 4');
+
+  const merged = mergeExerciseKeyInHistory('supino reto na maquina ou barra', 'Supino reto (barra)');
+  assert.equal(merged.updatedSessions, 1);
+  assert.equal(merged.updatedEntries, 1);
+  assert.equal(getHistory()[0].entries[0].exercise, 'Supino reto (barra)');
+  assert.equal(getHistory()[0].entries[0].exerciseKey, 'supino reto barra');
+  assert.equal(getExerciseNote('Supino reto (barra)'), 'Banco furo 4');
+  assert.equal(getExerciseNote('Supino reto na máquina ou barra'), '');
+
+  // Excluir por ID
+  const afterDel = deleteHistoryEntryById(saved.entry.id);
+  assert.equal(afterDel.length, 0);
+});
+
+test('storage.js: Backup v2 (export, validação v1/v2, merge sem duplicar e replace)', () => {
+  globalThis.localStorage = createMockLocalStorage();
+
+  savePlan('Treino Pai', DEFAULT_MD);
+  savePrefs({ largeText: true, kgStep: 2 });
+  saveExerciseNote('Agachamento', 'Barra na altura 9');
+  saveHistoryEntry({
+    id: 'sess-1',
+    date: '2026-02-01',
+    dayId: 'dia-1',
+    dayTitle: 'Dia 1',
+    durationMin: 40,
+    totalSets: 1,
+    totalVolume: 500,
+    entries: [{ exercise: 'Agachamento', sets: [{ kg: 50, reps: 10 }] }]
+  });
+
+  const backupJson = JSON.stringify(createFullBackupPayload());
+  const parsedV2 = parseAndValidateBackup(backupJson);
+  assert.equal(parsedV2.schemaVersion, 2);
+  assert.equal(parsedV2.history.length, 1);
+  assert.equal(parsedV2.plans.length, 1);
+  assert.equal(parsedV2.prefs.largeText, true);
+  assert.equal(parsedV2.exerciseNotes.agachamento, 'Barra na altura 9');
+
+  // Compatibilidade com backup legado v1 (array puro)
+  const parsedV1 = parseAndValidateBackup(JSON.stringify([
+    {
+      date: '2026-02-05',
+      dayTitle: 'Dia 2',
+      entries: [{ exercise: 'Puxada frontal', sets: [{ kg: 45, reps: 12 }] }]
+    }
+  ]));
+  assert.equal(parsedV1.schemaVersion, 1);
+  assert.equal(parsedV1.history.length, 1);
+  assert.equal(parsedV1.plans, null);
+
+  // Merge adiciona sessão v1 sem duplicar sessão existente e mantém planos
+  const mergeRes1 = applyBackupImport(parsedV1, { mode: 'merge' });
+  assert.equal(mergeRes1.addedSessions, 1);
+  assert.equal(mergeRes1.totalSessions, 2);
+  assert.equal(loadSavedPlans().length, 1);
+
+  // Reimportar o mesmo backup em merge não duplica
+  const mergeRes2 = applyBackupImport(parsedV1, { mode: 'merge' });
+  assert.equal(mergeRes2.addedSessions, 0);
+  assert.equal(mergeRes2.totalSessions, 2);
+
+  // Replace restaura exatamente o backup v2
+  const replaceRes = applyBackupImport(parsedV2, { mode: 'replace' });
+  assert.equal(replaceRes.totalSessions, 1);
+  assert.equal(replaceRes.totalPlans, 1);
+  assert.equal(loadPrefs().largeText, true);
+
+  // JSON malformado gera erro
+  assert.throws(() => parseAndValidateBackup('{"history": "invalido"}'));
+  assert.throws(() => parseAndValidateBackup('[{"semDate": true}]'));
+});
+
+test('storage.js: tolera QuotaExceededError sem quebrar a aplicação', () => {
+  globalThis.localStorage = createMockLocalStorage({ throwOnSet: true });
+  let capturedErr = null;
+  setStorageErrorHandler((err) => { capturedErr = err; });
+
+  const res = savePrefs({ soundEnabled: false });
+  assert.equal(res.ok, false);
+  assert.equal(capturedErr?.name, 'QuotaExceededError');
+  setStorageErrorHandler(null);
+});
+
+// --- media.js e integridade de sw.js ---
+
+test('media.js: regras de matching e integridade dos assets em disco e no sw.js', () => {
+  assert.equal(matchExerciseMedia('Crucifixo inverso na máquina')?.id, 'crucifixo-inverso');
+  assert.equal(matchExerciseMedia('Panturrilha em pé ou no Leg Press')?.id, 'panturrilha');
+  assert.equal(matchExerciseMedia('Leg Press 45°')?.id, 'leg-press');
+  assert.equal(matchExerciseMedia('Gato / Cavalo')?.id, 'gato-cavalo');
+  assert.equal(matchExerciseMedia('IWT (Y-W-T)')?.id, 'iwt-ywt');
+  assert.equal(matchExerciseMedia('Exercício inexistente xyz'), null);
+
+  const swContent = fs.readFileSync('./sw.js', 'utf8');
+
+  // Todas as imagens referenciadas no catálogo existem em disco e no sw.js
+  for (const item of EXERCISE_MEDIA_CATALOG) {
+    assert.equal(fs.existsSync(item.src), true, `Arquivo ausente em disco: ${item.src}`);
+    assert.equal(swContent.includes(item.src), true, `Imagem ausente em sw.js: ${item.src}`);
+  }
+
+  // Todos os arquivos .js e .css da raiz (exceto sw.js) estão no sw.js
+  const rootAssets = fs.readdirSync('.')
+    .filter(f => (f.endsWith('.js') || f.endsWith('.css')) && f !== 'sw.js');
+  for (const file of rootAssets) {
+    assert.equal(swContent.includes(`./${file}`), true, `Módulo ausente em sw.js: ./${file}`);
+  }
 });

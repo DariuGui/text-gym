@@ -48,14 +48,17 @@ export function initProgressView({
   getHistory,
   getPlans,
   getPrefs,
+  getExerciseNote,
   onReturnToOrigin,
-  onApplyCoachToWorkout
+  onApplyCoachToWorkout,
+  onRequestRenameExercise
 }) {
   const view = document.getElementById('view-progress');
   if (!view) {
     return {
       openOverview() {},
       openExerciseDetail() {},
+      refreshDetail() {},
       handleBack() { return false; },
       isVisible: () => false
     };
@@ -66,6 +69,7 @@ export function initProgressView({
   const headerKicker = document.getElementById('progressHeaderKicker');
   const headerTitle = document.getElementById('progressHeaderTitle');
   const btnBack = document.getElementById('btnProgressBack');
+  const btnRenameEx = document.getElementById('btnRenameExercise');
 
   const kpiSessions = document.getElementById('progKpiSessions');
   const kpiStreak = document.getElementById('progKpiStreak');
@@ -77,6 +81,7 @@ export function initProgressView({
   const exerciseListEl = document.getElementById('progressExerciseList');
 
   const detailCoachSlot = document.getElementById('progressDetailCoach');
+  const detailPersonalNote = document.getElementById('progressPersonalNote');
   const detailPrGrid = document.getElementById('progressPrGrid');
   const metricChips = document.querySelectorAll('.prog-metric-chip');
   const lineChartWrap = document.getElementById('exerciseLineChart');
@@ -285,6 +290,7 @@ export function initProgressView({
     mode = 'overview';
     overviewEl.classList.remove('hidden');
     detailEl.classList.add('hidden');
+    if (btnRenameEx) btnRenameEx.classList.add('hidden');
     headerKicker.textContent = 'Analytics offline';
     headerTitle.textContent = 'Progresso & PRs';
 
@@ -560,6 +566,20 @@ export function initProgressView({
 
     headerKicker.textContent = 'Histórico do exercício';
     headerTitle.textContent = displayName;
+    if (btnRenameEx) {
+      btnRenameEx.classList.toggle('hidden', !rec || !rec.points.length);
+    }
+
+    if (detailPersonalNote) {
+      const note = typeof getExerciseNote === 'function' ? getExerciseNote(activeExerciseKey) : '';
+      if (note) {
+        detailPersonalNote.textContent = `Nota pessoal: ${note}`;
+        detailPersonalNote.classList.remove('hidden');
+      } else {
+        detailPersonalNote.textContent = '';
+        detailPersonalNote.classList.add('hidden');
+      }
+    }
 
     renderDetailCoach(history, rec);
 
@@ -733,5 +753,26 @@ export function initProgressView({
     });
   });
 
-  return { openOverview, openExerciseDetail, handleBack, isVisible };
+  if (btnRenameEx && typeof onRequestRenameExercise === 'function') {
+    btnRenameEx.addEventListener('click', () => {
+      if (!activeExerciseKey) return;
+      onRequestRenameExercise({
+        exerciseKey: activeExerciseKey,
+        exerciseName: activeExerciseName || headerTitle.textContent || ''
+      });
+    });
+  }
+
+  function refreshDetail({ exerciseKey = null, exerciseName = null } = {}) {
+    if (exerciseKey) activeExerciseKey = exerciseKey;
+    if (exerciseName) activeExerciseName = exerciseName;
+    if (mode === 'detail') {
+      selectedPointIdx = null;
+      renderDetail();
+    } else {
+      renderOverview();
+    }
+  }
+
+  return { openOverview, openExerciseDetail, refreshDetail, handleBack, isVisible };
 }

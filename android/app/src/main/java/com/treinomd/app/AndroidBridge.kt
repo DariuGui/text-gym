@@ -88,6 +88,20 @@ class AndroidBridge(private val activity: MainActivity) {
     }
 
     @JavascriptInterface
+    fun tryClaimRestAlert(endAtMsStr: String): Boolean {
+        val endAtMs = endAtMsStr.trim().toLongOrNull() ?: return true
+        return AppForegroundTracker.tryClaimRestAlert(endAtMs)
+    }
+
+    @JavascriptInterface
+    fun areNotificationsEnabled(): Boolean = activity.areNotificationsEnabled()
+
+    @JavascriptInterface
+    fun requestNotificationPermission() {
+        mainHandler.post { activity.requestOrOpenNotificationSettings() }
+    }
+
+    @JavascriptInterface
     fun toast(msg: String) {
         val clean = msg.trim()
         if (clean.isEmpty()) return

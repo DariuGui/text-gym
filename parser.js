@@ -111,6 +111,22 @@ export function parseRestSeconds(str) {
   return parseSingleDuration(first);
 }
 
+/**
+ * Detecta prescrições por tempo na coluna Reps (ex.: "45s", "30–45s", "1 min", "1:30", "30s/lado").
+ * Retorna a duração em segundos (limite inferior para intervalos) ou null se for prescrição por repetições.
+ */
+export function parseTimePrescriptionSeconds(repsStr) {
+  const raw = String(repsStr || '').trim();
+  if (!raw || /^[\s—–-]+$/.test(raw)) return null;
+  const cleaned = raw.replace(/\/\s*(?:lado|cada|perna|bra[cç]o)s?\b/gi, '').trim();
+  const hasClock = /\d+\s*:\s*\d{1,2}/.test(cleaned);
+  const hasTimeUnit = /\d+(?:[.,]\d+)?\s*(?:seg(?:undos?)?|s|min(?:utos?)?|m)(?![a-z])/i.test(cleaned);
+  if (!hasClock && !hasTimeUnit) return null;
+
+  const sec = parseRestSeconds(cleaned);
+  return sec > 0 ? sec : null;
+}
+
 export function splitTableRow(line) {
   let t = line.trim();
   if (t.startsWith('|')) t = t.slice(1);

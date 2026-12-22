@@ -10,6 +10,7 @@ import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.webkit.JsResult
@@ -25,6 +26,7 @@ import android.widget.FrameLayout
 import android.widget.Toast
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -410,6 +412,68 @@ class MainActivity : Activity() {
         evalJs("window.__treinoFileSaved && window.__treinoFileSaved($qStatus, $qDetail);")
     }
 
+    fun areNotificationsEnabled(): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                return false
+            }
+        }
+        return NotificationManagerCompat.from(this).areNotificationsEnabled()
+    }
+
+    fun requestOrOpenNotificationSettings() {
+        if (areNotificationsEnabled()) {
+            evalJs("window.__treinoApp && window.__treinoApp.syncAfterResume && window.__treinoApp.syncAfterResume();")
+            return
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+            val alreadyPromptedSystem = prefs.getBoolean(KEY_NOTIF_SYSTEM_ASKED, false)
+            if (!alreadyPromptedSystem || shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS)) {
+                prefs.edit().putBoolean(KEY_NOTIF_SYSTEM_ASKED, true).apply()
+                requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQ_NOTIF_PERMISSION)
+                return
+            }
+        }
+        openAppNotificationSettings()
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQ_NOTIF_PERMISSION && isWebAppReady) {
+            evalJs("window.__treinoApp && window.__treinoApp.syncAfterResume && window.__treinoApp.syncAfterResume();")
+        }
+    }
+
+    private fun openAppNotificationSettings() {
+        val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+            }
+        } else {
+            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                data = Uri.fromParts("package", packageName, null)
+            }
+        }
+        try {
+            startActivity(intent)
+        } catch (_: Throwable) {
+            val fallback = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                data = Uri.fromParts("package", packageName, null)
+            }
+            try {
+                startActivity(fallback)
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
     private fun maybeShowNotificationRationale() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
         if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) return
@@ -422,6 +486,7 @@ class MainActivity : Activity() {
             .setTitle(R.string.notif_rationale_title)
             .setMessage(R.string.notif_rationale_message)
             .setPositiveButton(R.string.notif_rationale_allow) { _, _ ->
+                prefs.edit().putBoolean(KEY_NOTIF_SYSTEM_ASKED, true).apply()
                 requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQ_NOTIF_PERMISSION)
             }
             .setNegativeButton(R.string.notif_rationale_later, null)
@@ -473,6 +538,7 @@ class MainActivity : Activity() {
         private const val APP_START_URL = "https://$APP_ASSETS_DOMAIN/index.html"
         private const val PREFS_NAME = "treino_md_native_prefs"
         private const val KEY_NOTIF_RATIONALE_SHOWN = "notif_rationale_shown"
+        private const val KEY_NOTIF_SYSTEM_ASKED = "notif_system_asked"
         private const val REQ_FILE_CHOOSER = 3001
         private const val REQ_CREATE_DOCUMENT = 3002
         private const val REQ_NOTIF_PERMISSION = 3003

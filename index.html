@@ -2,7 +2,7 @@
 <html lang="pt-BR">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="theme-color" content="#090a0c" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
@@ -126,7 +126,7 @@
           </div>
         </div>
         <details>
-          <summary>Opções e backup do histórico</summary>
+          <summary>Opções e backup completo</summary>
           <div class="details-body">
             <label class="toggle-row">
               <span>Coach de progressão (sugere carga e reps)</span>
@@ -144,14 +144,19 @@
               <span>Texto maior (leitura facilitada)</span>
               <input type="checkbox" id="toggleLargeText" />
             </label>
+            <div class="toggle-row hidden" id="androidNotifRow">
+              <span>Notificações do descanso (tela bloqueada)</span>
+              <button type="button" class="btn secondary small" id="btnEnableAndroidNotif">Ativar</button>
+            </div>
             <button type="button" class="btn secondary small" id="btnTestSound">Testar som</button>
             <div class="row grow">
-              <button type="button" class="btn secondary small" id="btnExportHistory">Exportar JSON</button>
+              <button type="button" class="btn secondary small" id="btnExportHistory">Exportar backup</button>
               <label class="btn secondary small file-input-label">
-                Importar JSON
+                Importar backup
                 <input type="file" id="historyFileInput" accept=".json,application/json" />
               </label>
             </div>
+            <span class="muted backup-hint">O backup JSON inclui treinos (.md), histórico, notas e preferências.</span>
             <span class="muted" id="backupStatus" aria-live="polite"></span>
           </div>
         </details>
@@ -166,6 +171,10 @@
           <span>Início</span>
         </button>
         <div class="header-actions">
+          <button type="button" class="btn secondary small" id="btnExportPlan" aria-label="Exportar arquivo Markdown" title="Exportar .md">
+            <svg class="icon sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3"/><path d="m7 10 5 5 5-5"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
+            <span>Exportar</span>
+          </button>
           <button type="button" class="btn secondary small" id="btnEditPlan">
             <svg class="icon sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
             <span>Editar .md</span>
@@ -228,6 +237,9 @@
             <h2 class="exercise-title" id="exerciseName"></h2>
           </div>
           <div class="exercise-card-actions">
+            <button type="button" class="btn-card-icon" id="btnExerciseNote" aria-haspopup="dialog" aria-label="Nota pessoal do exercício" title="Nota pessoal">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+            </button>
             <button type="button" class="btn-card-icon" id="btnExerciseProgress" aria-label="Ver progresso deste exercício" title="Progresso">
               <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3v18h18"/><path d="m7 14 4-4 3 3 5-6"/></svg>
             </button>
@@ -237,6 +249,17 @@
           </div>
         </div>
         <div class="muted exercise-note" id="exerciseNote"></div>
+        <button type="button" class="personal-note-pill hidden" id="exercisePersonalNote" aria-label="Editar nota pessoal do exercício"></button>
+        <div class="iso-timer-bar hidden" id="isoTimerBar">
+          <div class="iso-timer-info">
+            <strong class="iso-timer-display" id="isoTimerDisplay">00:45</strong>
+            <span class="iso-timer-status" id="isoTimerStatus">Isometria</span>
+          </div>
+          <div class="iso-timer-actions">
+            <button type="button" class="btn small" id="btnIsoToggle">Iniciar</button>
+            <button type="button" class="btn secondary small" id="btnIsoReset" disabled>Zerar</button>
+          </div>
+        </div>
         <div class="set-pills" id="setPills" aria-hidden="true"></div>
         <div class="exercise-meta-line" id="exerciseMetaLine"></div>
         <div class="superset-hint hidden" id="supersetHint"></div>
@@ -264,7 +287,7 @@
         </div>
         <div class="stepper-box">
           <div class="stepper-head center">
-            <span class="stepper-label">Reps feitas</span>
+            <span class="stepper-label" id="inputRepsLabel">Reps feitas</span>
           </div>
           <div class="stepper-controls">
             <button type="button" id="btnRepsMinus" aria-label="Diminuir repetições">−</button>
@@ -343,6 +366,9 @@
           <span class="section-kicker" id="progressHeaderKicker">Analytics offline</span>
           <h2 class="prog-header-title" id="progressHeaderTitle">Progresso &amp; PRs</h2>
         </div>
+        <button type="button" class="btn secondary small icon-only hidden" id="btnRenameExercise" aria-label="Renomear ou unificar exercício no histórico" title="Renomear / unificar">
+          <svg class="icon sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+        </button>
       </header>
 
       <div id="progressOverview" class="prog-subview">
@@ -382,6 +408,7 @@
       </div>
 
       <div id="progressDetail" class="prog-subview hidden">
+        <div id="progressPersonalNote" class="personal-note-banner hidden"></div>
         <div id="progressDetailCoach" class="hidden"></div>
 
         <div class="prog-pr-grid" id="progressPrGrid"></div>
@@ -576,6 +603,72 @@
       <button type="button" class="btn" id="btnTempoStart">Começar</button>
     </div>
   </div>
+
+  <!-- SHEET: NOTA PESSOAL DO EXERCÍCIO -->
+  <div class="sheet-backdrop" id="exerciseNoteSheet" role="dialog" aria-modal="true" aria-hidden="true" aria-label="Nota pessoal do exercício">
+    <div class="sheet">
+      <div class="sheet-handle" aria-hidden="true"></div>
+      <div class="sheet-header">
+        <div>
+          <span class="section-kicker">Nota pessoal (salva no aparelho)</span>
+          <h3 class="sheet-title" id="noteSheetTitle">Exercício</h3>
+        </div>
+        <button type="button" class="btn secondary small icon-only" id="btnCloseExerciseNote" aria-label="Fechar" title="Fechar">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+        </button>
+      </div>
+      <textarea id="exerciseNoteInput" class="note-textarea" placeholder="Ex.: banco no furo 4, polia na altura 12, pegada neutra..." aria-label="Texto da nota pessoal"></textarea>
+      <div class="row grow">
+        <button type="button" class="btn" id="btnSaveExerciseNote">Salvar nota</button>
+        <button type="button" class="btn secondary" id="btnClearExerciseNote">Limpar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- SHEET: RENOMEAR / UNIFICAR EXERCÍCIO NO HISTÓRICO -->
+  <div class="sheet-backdrop" id="renameExerciseSheet" role="dialog" aria-modal="true" aria-hidden="true" aria-label="Renomear ou unificar exercício">
+    <div class="sheet">
+      <div class="sheet-handle" aria-hidden="true"></div>
+      <div class="sheet-header">
+        <div>
+          <span class="section-kicker">Histórico e PRs</span>
+          <h3 class="sheet-title">Renomear / unificar exercício</h3>
+        </div>
+        <button type="button" class="btn secondary small icon-only" id="btnCloseRenameExercise" aria-label="Fechar" title="Fechar">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+        </button>
+      </div>
+      <p class="muted sheet-desc" id="renameExerciseDesc">Atualiza o nome em todas as sessões salvas para manter PRs e Coach unificados quando você editar seu .md.</p>
+      <input type="text" id="renameExerciseInput" class="text-input" placeholder="Novo nome exato (como está no seu .md)" aria-label="Novo nome do exercício" />
+      <div id="renameExerciseSuggestions" class="rename-suggestions hidden"></div>
+      <div id="renameExerciseError" class="error-msg hidden" role="alert"></div>
+      <button type="button" class="btn" id="btnSaveRenameExercise">Aplicar no histórico</button>
+    </div>
+  </div>
+
+  <!-- SHEET: CONFIRMAÇÃO CUSTOMIZADA -->
+  <div class="sheet-backdrop" id="confirmSheet" role="dialog" aria-modal="true" aria-hidden="true" aria-label="Confirmação">
+    <div class="sheet confirm-sheet">
+      <div class="sheet-handle" aria-hidden="true"></div>
+      <div class="sheet-header">
+        <div>
+          <span class="section-kicker" id="confirmKicker">Confirmação</span>
+          <h3 class="sheet-title" id="confirmTitle">Confirmar ação</h3>
+        </div>
+        <button type="button" class="btn secondary small icon-only" id="btnCloseConfirm" aria-label="Fechar" title="Fechar">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+        </button>
+      </div>
+      <p class="muted sheet-desc" id="confirmMessage"></p>
+      <div class="confirm-actions">
+        <button type="button" class="btn" id="btnConfirmPrimary">Confirmar</button>
+        <button type="button" class="btn secondary hidden" id="btnConfirmSecondary">Opção</button>
+        <button type="button" class="btn secondary" id="btnConfirmCancel">Cancelar</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="appToast" class="app-toast" role="status" aria-live="polite"></div>
 
   <script type="module" src="./app.js"></script>
 </body>

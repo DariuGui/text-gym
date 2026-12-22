@@ -114,15 +114,16 @@ class RestTimerService : Service() {
     private fun onTimerFinished(expectedEndAtMs: Long) {
         if (expectedEndAtMs != currentEndAtMs) return
 
-        AppForegroundTracker.markNativeAlerted(expectedEndAtMs)
+        val claimed = AppForegroundTracker.tryClaimRestAlert(expectedEndAtMs)
+        if (claimed) {
+            val foregroundUnlocked = AppForegroundTracker.isForegroundAndUnlocked(this)
+            val canNotify = canPostNotifications()
 
-        val foregroundUnlocked = AppForegroundTracker.isForegroundAndUnlocked(this)
-        val canNotify = canPostNotifications()
-
-        if (!foregroundUnlocked && canNotify) {
-            postDoneNotification(currentNextLabel, currentNextTarget, currentSoundEnabled)
-        } else {
-            RestAudioFeedback.playCompletionAlert(this, currentSoundEnabled)
+            if (!foregroundUnlocked && canNotify) {
+                postDoneNotification(currentNextLabel, currentNextTarget, currentSoundEnabled)
+            } else {
+                RestAudioFeedback.playCompletionAlert(this, currentSoundEnabled)
+            }
         }
 
         stopForegroundCompat()

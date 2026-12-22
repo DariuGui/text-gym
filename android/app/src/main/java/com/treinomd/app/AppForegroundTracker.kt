@@ -39,10 +39,21 @@ object AppForegroundTracker {
         }
     }
 
+    @Synchronized
+    fun tryClaimRestAlert(endAtMs: Long): Boolean {
+        if (endAtMs <= 0L) return true
+        val last = lastNativeAlertEndAt.get()
+        if (last > 0L && kotlin.math.abs(last - endAtMs) <= 2500L) {
+            return false
+        }
+        lastNativeAlertEndAt.set(endAtMs)
+        return true
+    }
+
     fun wasNativeAlerted(endAtMs: Long): Boolean {
         if (endAtMs <= 0L) return false
         val last = lastNativeAlertEndAt.get()
-        return last > 0L && kotlin.math.abs(last - endAtMs) <= 2000L
+        return last > 0L && kotlin.math.abs(last - endAtMs) <= 2500L
     }
 
     fun setSkipRestListener(listener: (() -> Unit)?) {
