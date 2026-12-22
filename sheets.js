@@ -1,5 +1,6 @@
 import { normalizeKey, parseMarkdown } from './parser.js';
 import { parseDecimal, roundKg } from './scheduler.js';
+import { enableSheetSwipeToClose } from './ui-dialogs.js';
 
 export function bindRepeatableButton(btn, onStep) {
   let delayTimer = null;
@@ -148,6 +149,7 @@ export function initEditSetSheet({ getPrefs, onSaveWorkoutSet, onSaveHistorySet 
   sheet.addEventListener('click', (e) => {
     if (e.target.id === 'editSetSheet') close();
   });
+  enableSheetSwipeToClose(sheet, close);
 
   return {
     openWorkout,
@@ -207,6 +209,7 @@ export function initExerciseNoteSheet({ getNote, saveNote, onUpdated }) {
   sheet.addEventListener('click', (e) => {
     if (e.target.id === 'exerciseNoteSheet') close();
   });
+  enableSheetSwipeToClose(sheet, close);
 
   return {
     open,
@@ -322,6 +325,7 @@ export function initRenameExerciseSheet({ getPlans, getIncludeWarmup, mergeExerc
   sheet.addEventListener('click', (e) => {
     if (e.target.id === 'renameExerciseSheet') close();
   });
+  enableSheetSwipeToClose(sheet, close);
 
   return {
     open,

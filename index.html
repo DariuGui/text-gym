@@ -38,14 +38,9 @@
           </div>
         </div>
         <div class="header-actions">
-          <label class="btn secondary small file-input-label">
-            <svg class="icon sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12"/><path d="m7 8 5-5 5 5"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
-            <span>Importar</span>
-            <input type="file" id="fileInput" accept=".md,.txt,text/markdown,text/plain" />
-          </label>
-          <button type="button" class="btn secondary small" id="btnPasteToggle">
-            <svg class="icon sm" viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="3" width="8" height="4" rx="1"/><path d="M16 5h2a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h2"/><path d="M9 12h6"/><path d="M9 16h4"/></svg>
-            <span>Colar</span>
+          <button type="button" class="btn secondary small icon-only" id="btnThemeQuick" aria-label="Alternar tema claro ou escuro" title="Alternar tema">
+            <svg class="icon" id="iconThemeSun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
+            <svg class="icon hidden" id="iconThemeMoon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
           </button>
         </div>
       </header>
@@ -66,6 +61,19 @@
         <div class="row grow">
           <button type="button" class="btn small" id="btnResumeWorkout">Continuar</button>
           <button type="button" class="btn danger small" id="btnDiscardSession">Descartar</button>
+        </div>
+      </div>
+
+      <div id="nextWorkoutCard" class="card next-workout-card hidden">
+        <div class="next-workout-head">
+          <span class="section-kicker" id="nextWorkoutKicker">Próximo treino</span>
+          <span class="next-workout-plan" id="nextWorkoutPlan"></span>
+        </div>
+        <strong class="next-workout-title" id="nextWorkoutTitle">Dia 1</strong>
+        <span class="muted next-workout-meta" id="nextWorkoutMeta"></span>
+        <div class="row">
+          <button type="button" class="btn small next-workout-start" id="btnStartNextWorkout">Começar agora</button>
+          <button type="button" class="btn secondary small" id="btnTempoNextWorkout">No tempo</button>
         </div>
       </div>
 
@@ -90,11 +98,11 @@
       <div id="emptyStateCard" class="card empty-state">
         <span class="section-kicker" id="addCardKicker">Adicionar treino</span>
         <h2 class="empty-title" id="emptyCardTitle">Nenhum treino carregado</h2>
-        <p class="muted empty-desc">
-          Importe um arquivo <code>.md</code> ou <code>.txt</code>, ou cole suas tabelas. Os arquivos ficam salvos como atalhos locais neste navegador.
+        <p class="muted empty-desc" id="emptyCardDesc">
+          Importe um arquivo <code>.md</code> ou <code>.txt</code>, ou cole suas tabelas. Os arquivos ficam salvos como atalhos locais neste aparelho.
         </p>
         <div class="empty-actions">
-          <label class="btn file-input-label">
+          <label class="btn file-input-label" id="btnPrimaryImport">
             Importar arquivo (.md / .txt)
             <input type="file" id="emptyFileInput" accept=".md,.txt,text/markdown,text/plain" />
           </label>
@@ -143,6 +151,10 @@
             <label class="toggle-row">
               <span>Texto maior (leitura facilitada)</span>
               <input type="checkbox" id="toggleLargeText" />
+            </label>
+            <label class="toggle-row">
+              <span>Tema claro (ambiente muito iluminado)</span>
+              <input type="checkbox" id="toggleLightTheme" />
             </label>
             <div class="toggle-row hidden" id="androidNotifRow">
               <span>Notificações do descanso (tela bloqueada)</span>

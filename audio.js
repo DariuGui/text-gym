@@ -113,3 +113,11 @@ export function releaseWakeLock() {
     wakeLock = null;
   }
 }
+
+export function triggerHaptic(ms = 14) {
+  try {
+    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+      navigator.vibrate(ms);
+    }
+  } catch {}
+}

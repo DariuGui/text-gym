@@ -1,4 +1,4 @@
-const CACHE_NAME = 'treino-md-v22';
+const CACHE_NAME = 'treino-md-v23';
 const NETWORK_TIMEOUT_MS = 2500;
 
 const CORE_ASSETS = [

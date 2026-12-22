@@ -43,31 +43,6 @@
   font-variant-numeric: tabular-nums lining-nums;
 }
 
-/* Banner durante a execução */
-
-.tempo-banner {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  padding: 7px 12px;
-  border-radius: 10px;
-  background: var(--surface-2);
-  border: 1px solid var(--accent-border);
-  color: var(--accent);
-  font-family: var(--font-mono);
-  font-size: 0.82rem;
-  font-weight: 800;
-  letter-spacing: 0.02em;
-  font-variant-numeric: tabular-nums lining-nums;
-}
-
-.tempo-banner.overtime {
-  background: var(--warn-soft);
-  border-color: rgba(245, 158, 11, 0.48);
-  color: #fcd34d;
-}
-
 /* Bottom Sheet */
 
 .tempo-sheet {

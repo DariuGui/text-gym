@@ -355,9 +355,9 @@ export function initProgressView({
     const high = minV === maxV ? maxV + 1 : maxV + span * 0.15;
 
     const width = 340;
-    const height = 160;
-    const padLeft = 18;
-    const padRight = 18;
+    const height = 166;
+    const padLeft = 44;
+    const padRight = 16;
     const padTop = 20;
     const padBottom = 28;
     const plotW = width - padLeft - padRight;
@@ -385,13 +385,23 @@ export function initProgressView({
 
     const defs = svgEl('defs');
     const grad = svgEl('linearGradient', { id: 'progAreaGrad', x1: '0', y1: '0', x2: '0', y2: '1' });
-    grad.appendChild(svgEl('stop', { offset: '0%', 'stop-color': '#c8ff00', 'stop-opacity': '0.28' }));
-    grad.appendChild(svgEl('stop', { offset: '100%', 'stop-color': '#c8ff00', 'stop-opacity': '0' }));
+    grad.appendChild(svgEl('stop', { offset: '0%', class: 'prog-grad-top' }));
+    grad.appendChild(svgEl('stop', { offset: '100%', class: 'prog-grad-bottom' }));
     defs.appendChild(grad);
     svg.appendChild(defs);
 
-    // Linhas de grade horizontais
-    [0, 0.5, 1].forEach((t) => {
+    const fmtAxisVal = (v) => {
+      const rounded = Math.round(v * 10) / 10;
+      if (rounded >= 1000) return `${(rounded / 1000).toFixed(1).replace('.', ',')}k`;
+      return formatPtNumber(rounded);
+    };
+
+    // Linhas de grade horizontais + rótulos mín/máx do eixo Y
+    [
+      { t: 0, val: high, showLabel: true },
+      { t: 0.5, val: (high + low) / 2, showLabel: false },
+      { t: 1, val: low, showLabel: true }
+    ].forEach(({ t, val, showLabel }) => {
       const gy = padTop + plotH * t;
       svg.appendChild(svgEl('line', {
         x1: padLeft,
@@ -400,6 +410,16 @@ export function initProgressView({
         y2: gy,
         class: 'prog-grid-line'
       }));
+      if (showLabel) {
+        const yLbl = svgEl('text', {
+          x: padLeft - 6,
+          y: gy + 3.5,
+          'text-anchor': 'end',
+          class: 'prog-axis-label prog-y-label'
+        });
+        yLbl.textContent = fmtAxisVal(val);
+        svg.appendChild(yLbl);
+      }
     });
 
     if (coords.length >= 2) {
