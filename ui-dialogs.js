@@ -91,9 +91,75 @@ export function initConfirmSheet() {
     });
   }
 
+  enableSheetSwipeToClose(sheet, () => finish('cancel'));
+
   return {
     confirm,
     close: () => finish('cancel'),
     isOpen: () => sheet.classList.contains('open')
   };
+}
+
+/**
+ * Permite arrastar um bottom sheet para baixo a partir do topo/handle (ou quando o scroll interno está em 0)
+ * para fechá-lo com sensação nativa.
+ */
+export function enableSheetSwipeToClose(backdropEl, onClose) {
+  if (!backdropEl || typeof onClose !== 'function') return;
+  const sheetEl = backdropEl.querySelector('.sheet');
+  if (!sheetEl) return;
+
+  let startY = 0;
+  let currentDy = 0;
+  let tracking = false;
+
+  const findScrollable = (target) => {
+    let node = target;
+    while (node && node !== sheetEl) {
+      if (node.scrollHeight > node.clientHeight + 2) {
+        return node;
+      }
+      node = node.parentElement;
+    }
+    return null;
+  };
+
+  sheetEl.addEventListener('touchstart', (e) => {
+    if (!backdropEl.classList.contains('open') || e.touches.length !== 1) return;
+    const tag = e.target?.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+    const scrollable = findScrollable(e.target);
+    if (scrollable && scrollable.scrollTop > 2) return;
+
+    startY = e.touches[0].clientY;
+    currentDy = 0;
+    tracking = true;
+    sheetEl.style.transition = 'none';
+  }, { passive: true });
+
+  sheetEl.addEventListener('touchmove', (e) => {
+    if (!tracking || e.touches.length !== 1) return;
+    const dy = e.touches[0].clientY - startY;
+    if (dy <= 0) {
+      currentDy = 0;
+      sheetEl.style.transform = '';
+      return;
+    }
+    currentDy = dy;
+    sheetEl.style.transform = `translateY(${Math.min(dy, 320)}px)`;
+  }, { passive: true });
+
+  const endDrag = () => {
+    if (!tracking) return;
+    tracking = false;
+    sheetEl.style.transition = '';
+    sheetEl.style.transform = '';
+    if (currentDy >= 82) {
+      onClose();
+    }
+    currentDy = 0;
+  };
+
+  sheetEl.addEventListener('touchend', endDrag, { passive: true });
+  sheetEl.addEventListener('touchcancel', endDrag, { passive: true });
 }

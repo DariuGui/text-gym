@@ -1,4 +1,4 @@
-import { playRestDoneBeep, releaseWakeLock, requestWakeLock, unlockAudio } from './audio.js';
+import { playRestDoneBeep, releaseWakeLock, requestWakeLock, triggerHaptic, unlockAudio } from './audio.js';
 import { getCoachSuggestion, getNextWorkoutCoachPlan } from './coach.js';
 import { initDemoSheet } from './demo-sheet.js';
 import { initIsoTimer } from './iso-timer.js';
@@ -57,7 +57,7 @@ import {
   updateHistorySet
 } from './storage.js';
 import { estimate, formatTimePlanBanner, initTempoSheet } from './tempo.js';
-import { initConfirmSheet, showToast } from './ui-dialogs.js';
+import { enableSheetSwipeToClose, initConfirmSheet, showToast } from './ui-dialogs.js';
 
 // --- Estado da aplicação ---
 const prefs = loadPrefs();
@@ -84,8 +84,30 @@ function applyFontScale() {
 }
 applyFontScale();
 
+function applyTheme() {
+  const isLight = prefs.theme === 'light';
+  document.documentElement.classList.toggle('theme-light', isLight);
+  const toggleEl = document.getElementById('toggleLightTheme');
+  if (toggleEl) toggleEl.checked = isLight;
+  const sunEl = document.getElementById('iconThemeSun');
+  const moonEl = document.getElementById('iconThemeMoon');
+  if (sunEl) sunEl.classList.toggle('hidden', isLight);
+  if (moonEl) moonEl.classList.toggle('hidden', !isLight);
+  const quickBtn = document.getElementById('btnThemeQuick');
+  if (quickBtn) {
+    quickBtn.setAttribute('aria-label', isLight ? 'Mudar para tema escuro' : 'Mudar para tema claro');
+    quickBtn.title = isLight ? 'Tema escuro' : 'Tema claro';
+  }
+  const themeMeta = document.querySelector('meta[name="theme-color"]');
+  if (themeMeta) {
+    themeMeta.setAttribute('content', isLight ? '#f4f6f8' : '#090a0c');
+  }
+}
+applyTheme();
+
 let currentPlan = null;
 let editingPlanId = null;
+let nextWorkoutTarget = null; // { plan, day }
 let workoutDays = [];
 let currentDay = null;
 let exIndex = 0;
@@ -97,6 +119,7 @@ const REST_RING_CIRCUMFERENCE = 2 * Math.PI * 104;
 const KG_STEPS = [1, 2, 2.5, 5];
 
 let restInterval = null;
+let restRafId = null;
 let restEndAt = null;
 let restTotalSeconds = 0;
 let restNextLabel = 'Próxima série';
@@ -255,24 +278,37 @@ function renderWeeklyConsistency(hist) {
   const diffToMonday = dayOfWeek === 0 ? -6 : 1 - dayOfWeek;
   const letters = ['S', 'T', 'Q', 'Q', 'S', 'S', 'D'];
   const dayNames = ['Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado', 'Domingo'];
-  const trainedDates = new Set(hist.map(h => h.date));
+
+  const latestByDate = new Map();
+  hist.forEach((entry, idx) => {
+    if (entry?.date) latestByDate.set(entry.date, { entry, idx });
+  });
 
   let doneCount = 0;
   for (let i = 0; i < 7; i++) {
     const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() + diffToMonday + i);
     const dateStr = getLocalDateString(d);
-    const isDone = trainedDates.has(dateStr);
+    const match = latestByDate.get(dateStr) || null;
+    const isDone = Boolean(match);
     const isToday = dateStr === todayStr;
     const isFuture = dateStr > todayStr;
     if (isDone) doneCount++;
 
-    const cell = document.createElement('div');
+    const cell = document.createElement(isDone ? 'button' : 'div');
+    if (isDone) {
+      cell.type = 'button';
+      cell.addEventListener('click', () => {
+        renderSummary(match.entry, true, match.idx);
+      });
+    }
     cell.className = 'week-day'
-      + (isDone ? ' done' : '')
+      + (isDone ? ' done clickable' : '')
       + (isToday ? ' today' : '')
       + (isFuture ? ' future' : '');
 
-    const statusLabel = isDone ? 'concluído' : (isToday ? 'hoje, sem treino registrado' : 'sem treino');
+    const statusLabel = isDone
+      ? 'concluído — toque para abrir resumo'
+      : (isToday ? 'hoje, sem treino registrado' : 'sem treino');
     cell.setAttribute('aria-label', `${dayNames[i]} ${d.getDate()}: ${statusLabel}`);
 
     const letterEl = document.createElement('span');
@@ -317,26 +353,79 @@ function syncResumeCard(cardId, titleId, metaId) {
   }
 }
 
+function renderHomeNextWorkoutCard(plans, hist) {
+  const card = document.getElementById('nextWorkoutCard');
+  if (!card) return;
+  nextWorkoutTarget = null;
+
+  if (!plans.length || loadActiveSession()) {
+    card.classList.add('hidden');
+    return;
+  }
+
+  const primaryPlan = plans[0];
+  const days = parseMarkdown(primaryPlan.md, { includeWarmup: prefs.includeWarmup });
+  if (!days.length) {
+    card.classList.add('hidden');
+    return;
+  }
+
+  const last = hist[hist.length - 1];
+  let nextIdx = 0;
+  if (last) {
+    const lastIdx = days.findIndex(d => d.id === last.dayId);
+    if (lastIdx >= 0) nextIdx = (lastIdx + 1) % days.length;
+  }
+
+  const day = days[nextIdx];
+  const dayEst = estimate(day, {
+    secPerSet: Number(prefs.tempoSecPerSet) || 40,
+    transitionSec: Number(prefs.tempoTransitionSec ?? 30)
+  });
+  const totalSets = day.exercises.reduce((acc, e) => acc + e.sets, 0);
+  const parenMatch = day.title.match(/^(.+?)\s*\((.+)\)\s*$/);
+  const mainTitle = parenMatch ? parenMatch[1].trim() : day.title;
+  const muscles = parenMatch ? parenMatch[2].trim() : '';
+
+  nextWorkoutTarget = { plan: primaryPlan, day };
+  document.getElementById('nextWorkoutPlan').textContent = primaryPlan.name;
+  document.getElementById('nextWorkoutTitle').textContent = mainTitle;
+  document.getElementById('nextWorkoutMeta').textContent = [
+    muscles,
+    `${day.exercises.length} ex · ${totalSets} sér · ≈ ${dayEst.totalMinutes} min`
+  ].filter(Boolean).join(' · ');
+  card.classList.remove('hidden');
+}
+
 function renderHome() {
   const plans = loadSavedPlans();
+  const hist = getHistory();
   setInlineError('homeError', '');
 
   document.getElementById('toggleWarmup').checked = Boolean(prefs.includeWarmup);
   document.getElementById('toggleCoach').checked = Boolean(prefs.coachEnabled);
   applyFontScale();
+  applyTheme();
   updateSoundButtons();
   syncAndroidNotifRow();
   syncResumeCard('resumeCard', 'resumeTitle', 'resumeMeta');
+  renderHomeNextWorkoutCard(plans, hist);
   document.getElementById('templatePreview').textContent = TEMPLATE_MD;
 
   const plansSection = document.getElementById('savedPlansSection');
   const plansList = document.getElementById('savedPlansList');
+  const emptyCard = document.getElementById('emptyStateCard');
+  const emptyDesc = document.getElementById('emptyCardDesc');
+  const primaryImportBtn = document.getElementById('btnPrimaryImport');
   plansList.replaceChildren();
 
   if (plans.length) {
     plansSection.classList.remove('hidden');
+    emptyCard?.classList.add('is-compact');
+    emptyDesc?.classList.add('hidden');
+    primaryImportBtn?.classList.add('secondary', 'small');
     document.getElementById('addCardKicker').textContent = 'Adicionar outro treino';
-    document.getElementById('emptyCardTitle').textContent = 'Importar novo arquivo';
+    document.getElementById('emptyCardTitle').textContent = 'Importar ou colar .md';
 
     plans.forEach((plan) => {
       const days = parseMarkdown(plan.md, { includeWarmup: prefs.includeWarmup });
@@ -387,6 +476,9 @@ function renderHome() {
     });
   } else {
     plansSection.classList.add('hidden');
+    emptyCard?.classList.remove('is-compact');
+    emptyDesc?.classList.remove('hidden');
+    primaryImportBtn?.classList.remove('secondary', 'small');
     document.getElementById('addCardKicker').textContent = 'Primeiro acesso';
     document.getElementById('emptyCardTitle').textContent = 'Nenhum treino carregado';
   }
@@ -927,13 +1019,18 @@ function renderExercise({ animateSwitch = false, pulseSetIdx = -1 } = {}) {
   else if (ex.supersetGroup) exCard.classList.add('state-superset');
 
   if (animateSwitch) {
-    exCard.classList.remove('ex-switching');
+    exCard.classList.remove('ex-switching', 'ex-switch-next', 'ex-switch-prev');
     void exCard.offsetWidth;
-    exCard.classList.add('ex-switching');
+    if (animateSwitch === 'prev') exCard.classList.add('ex-switch-prev');
+    else if (animateSwitch === 'next') exCard.classList.add('ex-switch-next');
+    else exCard.classList.add('ex-switching');
   }
+
+  const isFinalFailureSet = Boolean(ex.isFailure && !isComplete && setNum === ex.sets);
 
   if (ex.isWarmup) badges.appendChild(makeBadge('Aquecimento', 'warmup'));
   if (ex.supersetGroup) badges.appendChild(makeBadge(`Superset ${ex.supersetGroup}`, 'superset'));
+  if (isFinalFailureSet) badges.appendChild(makeBadge('Última · Falha', 'failure'));
   if (isComplete) badges.appendChild(makeBadge('Concluído', 'done'));
   badges.classList.toggle('hidden', badges.children.length === 0);
 
@@ -947,6 +1044,7 @@ function renderExercise({ animateSwitch = false, pulseSetIdx = -1 } = {}) {
   const noteText = ex.notes || (ex.isFailure ? 'Falha / intensidade' : '');
   noteEl.textContent = noteText;
   noteEl.classList.toggle('is-failure', Boolean(ex.isFailure));
+  noteEl.classList.toggle('is-active-final', isFinalFailureSet);
   noteEl.classList.toggle('hidden', !noteText);
 
   renderPersonalNoteInWorkout(ex);
@@ -966,7 +1064,12 @@ function renderExercise({ animateSwitch = false, pulseSetIdx = -1 } = {}) {
     const pill = document.createElement('span');
     pill.className = 'set-pill';
     if (i < doneSets.length) pill.classList.add('done');
-    else if (i === doneSets.length) pill.classList.add('current');
+    else if (i === doneSets.length) {
+      pill.classList.add('current');
+      if (isFinalFailureSet && i === ex.sets - 1) {
+        pill.classList.add('is-final-failure');
+      }
+    }
     if (i === pulseSetIdx) pill.classList.add('just-done');
     pillsEl.appendChild(pill);
   }
@@ -1097,10 +1200,10 @@ function openExerciseListSheet() {
     item.appendChild(statusEl);
 
     item.addEventListener('click', () => {
-      const switched = idx !== exIndex;
+      const dir = idx === exIndex ? false : (idx > exIndex ? 'next' : 'prev');
       exIndex = idx;
       saveActiveSession();
-      renderExercise({ animateSwitch: switched });
+      renderExercise({ animateSwitch: dir });
       closeExerciseListSheet();
     });
 
@@ -1162,8 +1265,27 @@ function syncRestOverlay() {
 
 function startRestOverlayLoop() {
   clearInterval(restInterval);
+  if (restRafId) {
+    cancelAnimationFrame(restRafId);
+    restRafId = null;
+  }
   syncRestOverlay();
-  restInterval = setInterval(syncRestOverlay, 250);
+
+  const frame = () => {
+    if (!restEndAt) {
+      restRafId = null;
+      return;
+    }
+    syncRestOverlay();
+    if (restEndAt) {
+      restRafId = requestAnimationFrame(frame);
+    }
+  };
+  if (typeof requestAnimationFrame === 'function') {
+    restRafId = requestAnimationFrame(frame);
+  }
+  // Fallback leve para quando a aba estiver em segundo plano (rAF pausa)
+  restInterval = setInterval(syncRestOverlay, 500);
 }
 
 function openRest(seconds, nextLabel, nextTarget = '') {
@@ -1185,6 +1307,10 @@ function openRest(seconds, nextLabel, nextTarget = '') {
 function closeRest(clearSaved = true) {
   clearInterval(restInterval);
   restInterval = null;
+  if (restRafId) {
+    cancelAnimationFrame(restRafId);
+    restRafId = null;
+  }
   const overlay = document.getElementById('restOverlay');
   const wasActive = overlay.classList.contains('active');
   overlay.classList.remove('active', 'ending');
@@ -1218,6 +1344,7 @@ function computeActiveSessionTotals() {
 
 async function completeSet() {
   unlockAudio();
+  triggerHaptic(14);
   isoTimer.stop();
   const prevExIdx = exIndex;
   const progBefore = getWorkoutProgress(currentDay.exercises, completedSetsMap);
@@ -1263,9 +1390,10 @@ async function completeSet() {
 
   exIndex = step.nextIdx;
   const switched = step.nextIdx !== prevExIdx;
+  const switchDir = !switched ? false : (step.nextIdx > prevExIdx ? 'next' : 'prev');
   const nextEx = currentDay.exercises[exIndex];
   const nextSetNum = getCurrentSetNumber(exIndex);
-  renderExercise({ animateSwitch: switched, pulseSetIdx: switched ? -1 : completedSetIdx });
+  renderExercise({ animateSwitch: switchDir, pulseSetIdx: switched ? -1 : completedSetIdx });
 
   const label = `Próxima: ${nextEx.order} ${nextEx.name} (S${nextSetNum}/${nextEx.sets})`;
   if (step.restSeconds > 0) {
@@ -1365,7 +1493,8 @@ function renderSummary(entry, isHistorical = false, historyIndex = null) {
     const evo = prev ? computeExerciseEvolution(sets, prev.sets) : null;
 
     const card = document.createElement('div');
-    card.className = 'summary-ex-card clickable';
+    card.className = 'summary-ex-card clickable'
+      + (pr ? ' has-pr' : (evo ? ' has-evo' : ''));
     card.setAttribute('role', 'button');
     card.setAttribute('tabindex', '0');
     card.setAttribute('aria-label', `Ver progresso de ${item.exercise}`);
@@ -1843,6 +1972,7 @@ bindFastNumericInput(inputRepsEl, {
 
 document.getElementById('lastPerformance').addEventListener('click', () => {
   if (!currentLastPerf) return;
+  triggerHaptic(10);
   inputKgEl.value = String(currentLastPerf.kg);
   inputRepsEl.value = String(Math.max(1, currentLastPerf.reps || 1));
   syncLiveEvolution();
@@ -1850,6 +1980,7 @@ document.getElementById('lastPerformance').addEventListener('click', () => {
 });
 
 document.getElementById('coachCard').addEventListener('click', () => {
+  if (currentCoachSuggestion?.actionable) triggerHaptic(10);
   applyCoachSuggestion(currentCoachSuggestion);
 });
 
@@ -1887,6 +2018,7 @@ document.getElementById('btnExerciseDemo').addEventListener('click', () => {
 });
 
 document.getElementById('btnStepCycle').addEventListener('click', () => {
+  triggerHaptic(10);
   const curIdx = KG_STEPS.indexOf(Number(prefs.kgStep));
   const nextIdx = curIdx >= 0 ? (curIdx + 1) % KG_STEPS.length : 0;
   prefs.kgStep = KG_STEPS[nextIdx];
@@ -1915,24 +2047,26 @@ document.getElementById('btnAddRest').addEventListener('click', () => {
   syncRestOverlay();
 });
 
+const exerciseListSheetEl = document.getElementById('exerciseListSheet');
 document.getElementById('btnOpenExerciseList').addEventListener('click', openExerciseListSheet);
 document.getElementById('btnCloseExerciseList').addEventListener('click', closeExerciseListSheet);
-document.getElementById('exerciseListSheet').addEventListener('click', (e) => {
+exerciseListSheetEl.addEventListener('click', (e) => {
   if (e.target.id === 'exerciseListSheet') closeExerciseListSheet();
 });
+enableSheetSwipeToClose(exerciseListSheetEl, closeExerciseListSheet);
 
 document.getElementById('btnPrevEx').addEventListener('click', () => {
   if (exIndex > 0) {
     exIndex--;
     saveActiveSession();
-    renderExercise({ animateSwitch: true });
+    renderExercise({ animateSwitch: 'prev' });
   }
 });
 document.getElementById('btnSkipEx').addEventListener('click', () => {
   if (exIndex < currentDay.exercises.length - 1) {
     exIndex++;
     saveActiveSession();
-    renderExercise({ animateSwitch: true });
+    renderExercise({ animateSwitch: 'next' });
   }
 });
 
@@ -2018,6 +2152,18 @@ document.getElementById('btnResumeWorkout').addEventListener('click', resumeWork
 document.getElementById('btnDiscardSession').addEventListener('click', discardActiveSession);
 document.getElementById('btnPlanResumeWorkout').addEventListener('click', resumeWorkout);
 document.getElementById('btnPlanDiscardSession').addEventListener('click', discardActiveSession);
+
+document.getElementById('btnStartNextWorkout').addEventListener('click', () => {
+  if (!nextWorkoutTarget) return;
+  currentPlan = nextWorkoutTarget.plan;
+  startWorkout(nextWorkoutTarget.day);
+});
+document.getElementById('btnTempoNextWorkout').addEventListener('click', () => {
+  if (!nextWorkoutTarget) return;
+  currentPlan = nextWorkoutTarget.plan;
+  tempoController.open(nextWorkoutTarget.day);
+});
+
 document.getElementById('btnBackHome').addEventListener('click', renderHome);
 document.getElementById('btnExportPlan').addEventListener('click', exportCurrentPlanMarkdown);
 document.getElementById('btnEditPlan').addEventListener('click', () => {
@@ -2072,6 +2218,19 @@ document.getElementById('toggleLargeText').addEventListener('change', (e) => {
   applyFontScale();
 });
 
+document.getElementById('toggleLightTheme').addEventListener('change', (e) => {
+  prefs.theme = e.target.checked ? 'light' : 'dark';
+  savePrefs(prefs);
+  applyTheme();
+});
+
+document.getElementById('btnThemeQuick').addEventListener('click', () => {
+  triggerHaptic(10);
+  prefs.theme = prefs.theme === 'light' ? 'dark' : 'light';
+  savePrefs(prefs);
+  applyTheme();
+});
+
 document.getElementById('btnExportHistory').addEventListener('click', exportBackupJson);
 document.getElementById('historyFileInput').addEventListener('change', (e) => {
   const file = e.target.files[0];
@@ -2115,11 +2274,13 @@ document.getElementById('btnBackToPlan').addEventListener('click', () => {
   else renderHome();
 });
 document.getElementById('btnGoHome').addEventListener('click', renderHome);
+const historySheetEl = document.getElementById('historySheet');
 document.getElementById('btnOpenHistory').addEventListener('click', openHistorySheet);
 document.getElementById('btnCloseHistory').addEventListener('click', closeHistorySheet);
-document.getElementById('historySheet').addEventListener('click', (e) => {
+historySheetEl.addEventListener('click', (e) => {
   if (e.target.id === 'historySheet') closeHistorySheet();
 });
+enableSheetSwipeToClose(historySheetEl, closeHistorySheet);
 
 // --- Navegação Voltar / Bridge Android ---
 
@@ -2267,18 +2428,13 @@ function openPasteArea(defaultName = '', defaultMd = '', editId = null) {
   setInlineError('pasteError', '');
   document.getElementById('mdNameInput').value = defaultName;
   document.getElementById('mdTextarea').value = defaultMd;
-  document.getElementById('pasteArea').classList.remove('hidden');
+  const area = document.getElementById('pasteArea');
+  area.classList.remove('hidden');
+  try {
+    area.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  } catch {}
 }
 
-document.getElementById('btnPasteToggle').addEventListener('click', () => {
-  const area = document.getElementById('pasteArea');
-  if (area.classList.contains('hidden')) {
-    openPasteArea('', '', null);
-  } else {
-    area.classList.add('hidden');
-    editingPlanId = null;
-  }
-});
 document.getElementById('btnEmptyPaste').addEventListener('click', () => openPasteArea('', '', null));
 document.getElementById('btnLoadExample').addEventListener('click', () => {
   const saved = savePlan('Treino Exemplo (PPL + Upper)', DEFAULT_MD);
@@ -2365,7 +2521,6 @@ function handleMarkdownFileChange(e) {
   e.target.value = '';
 }
 
-document.getElementById('fileInput').addEventListener('change', handleMarkdownFileChange);
 document.getElementById('emptyFileInput').addEventListener('change', handleMarkdownFileChange);
 
 // --- Service Worker & Visibilidade ---

@@ -14,6 +14,7 @@ const DEFAULT_PREFS = {
   kgStep: 2.5,
   coachEnabled: true,
   largeText: false,
+  theme: 'dark',
   tempoSecPerSet: 40,
   tempoTransitionSec: 30
 };

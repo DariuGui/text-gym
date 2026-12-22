@@ -1,4 +1,5 @@
 import { matchExerciseMedia } from './media.js';
+import { enableSheetSwipeToClose } from './ui-dialogs.js';
 
 export function initDemoSheet() {
   const sheet = document.getElementById('exerciseDemoSheet');
@@ -110,6 +111,8 @@ export function initDemoSheet() {
     }
     syncDemoUi();
   });
+
+  enableSheetSwipeToClose(sheet, close);
 
   return { open, close, isOpen };
 }

@@ -1,4 +1,5 @@
 import { getNextStep } from './scheduler.js';
+import { enableSheetSwipeToClose } from './ui-dialogs.js';
 
 export const DEFAULT_SEC_PER_SET = 40;
 export const DEFAULT_TRANSITION_SEC = 30;
@@ -634,6 +635,8 @@ export function initTempoSheet({ getPrefs, onPrefsChange, hasActiveSession, onSt
     close();
     onStartWorkout(dayToStart);
   });
+
+  enableSheetSwipeToClose(sheet, close);
 
   return { open, close, isOpen };
 }
